@@ -238,7 +238,7 @@ void netmd_close(struct netmd_dev_handle *dev)
 int netmd_exchange(struct netmd_dev_handle *dev, const unsigned char *cmd,
 		   size_t cmd_len, unsigned char *rsp, size_t rsp_max)
 {
-	int ret, tries;
+	int ret;
 
 	if (!dev)
 		return -1;
@@ -246,10 +246,6 @@ int netmd_exchange(struct netmd_dev_handle *dev, const unsigned char *cmd,
 	if (ret)
 		return ret;
 	ret = netmd_recv_msg(dev->usb, rsp, rsp_max);
-	for (tries = 0; ret > 0 && rsp[0] == 0x0f && tries < 5; tries++)
-		ret = netmd_recv_msg(dev->usb, rsp, rsp_max);
-	if (ret > 0 && rsp[0] != 0x0c)
-		return -1;
 	return ret;
 }
 

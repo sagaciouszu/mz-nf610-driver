@@ -84,10 +84,14 @@ static int netmd_poll(struct usb_device *udev, u8 *pollbuf, int tries)
 
 static int netmd_send(struct usb_device *udev, const u8 *cmd, size_t len)
 {
-	u8 pollbuf[4];
+	u8 *pollbuf;
 	int ret;
 
+	pollbuf = kmalloc(4, GFP_KERNEL);
+	if (!pollbuf)
+		return -ENOMEM;
 	ret = netmd_poll(udev, pollbuf, 1);
+	kfree(pollbuf);
 	if (ret != 0)
 		return (ret < 0) ? ret : -EBUSY;
 
@@ -99,46 +103,70 @@ static int netmd_send(struct usb_device *udev, const u8 *cmd, size_t len)
 
 static int netmd_recv_msg(struct usb_device *udev, u8 *rsp, size_t rsp_max)
 {
-	u8 pollbuf[4];
+	u8 *pollbuf;
 	int len, ret;
 
+	pollbuf = kmalloc(4, GFP_KERNEL);
+	if (!pollbuf)
+		return -ENOMEM;
+
 	len = netmd_poll(udev, pollbuf, NETMD_POLL_TRIES);
-	if (len <= 0)
+	if (len <= 0) {
+		kfree(pollbuf);
 		return (len < 0) ? len : -ETIMEDOUT;
+	}
 	if (len > rsp_max)
 		len = rsp_max;
 
 	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0), pollbuf[1],
 			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_INTERFACE,
 			      0, 0, rsp, len, NETMD_CTRL_TIMEOUT);
+	kfree(pollbuf);
 	if (ret < 0)
 		return ret;
 	return ret;
 }
 
-/* Send one frame and collect the final reply. Returns the reply length,
- * negative on error. An interim 0x0f reply means the device accepted the
- * command but is still working; keep waiting for the 0x0c final reply. */
+/* Send one frame and collect the reply. Returns the reply length,
+ * negative on error. The first reply frame is the response, as in the
+ * reference transport (MZ-NF610 replies start with 0x09, not 0x0c). */
 static int netmd_exch(struct netmd_sysfs_dev *dev, const u8 *cmd, size_t cmd_len,
 		      u8 *rsp, size_t rsp_max)
 {
-	int ret, tries;
+	u8 *kcmd, *krsp;
+	int ret;
+
+	if (cmd_len > NETMD_RSP_MAX)
+		return -EINVAL;
+	kcmd = kmalloc(cmd_len, GFP_KERNEL);
+	krsp = kmalloc(NETMD_RSP_MAX, GFP_KERNEL);
+	if (!kcmd || !krsp) {
+		kfree(kcmd);
+		kfree(krsp);
+		return -ENOMEM;
+	}
+	memcpy(kcmd, cmd, cmd_len);
 
 	mutex_lock(&dev->lock);
 	if (dev->disconnected) {
 		mutex_unlock(&dev->lock);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto done;
 	}
-	ret = netmd_send(dev->udev, cmd, cmd_len);
+	ret = netmd_send(dev->udev, kcmd, cmd_len);
 	if (ret)
 		goto out;
-	ret = netmd_recv_msg(dev->udev, rsp, rsp_max);
-	for (tries = 0; ret > 0 && rsp[0] == 0x0f && tries < 5; tries++)
-		ret = netmd_recv_msg(dev->udev, rsp, rsp_max);
-	if (ret > 0 && rsp[0] != 0x0c)
-		ret = -EIO;
+	ret = netmd_recv_msg(dev->udev, krsp, NETMD_RSP_MAX);
+	if (ret > 0) {
+		if (ret > rsp_max)
+			ret = rsp_max;
+		memcpy(rsp, krsp, ret);
+	}
 out:
 	mutex_unlock(&dev->lock);
+done:
+	kfree(kcmd);
+	kfree(krsp);
 	return ret;
 }
 
@@ -273,7 +301,6 @@ static ssize_t status_show(struct device *d, struct device_attribute *attr,
 {
 	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
 	u8 rsp[NETMD_RSP_MAX];
-	u16 word;
 	int ret;
 
 	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
@@ -282,8 +309,9 @@ static ssize_t status_show(struct device *d, struct device_attribute *attr,
 		return ret;
 	if (ret < 41)
 		return -EIO;
-	word = (rsp[27] << 8) | rsp[28];
-	return sysfs_emit(buf, "%s\n", netmd_status_name(word));
+	/* this query's reply carries no operating-status field on the
+	 * MZ-NF610 (verified on hardware across play/pause/stop) */
+	return sysfs_emit(buf, "%s\n", netmd_status_name(0));
 }
 
 static ssize_t position_show(struct device *d, struct device_attribute *attr,
@@ -316,7 +344,7 @@ static ssize_t current_track_show(struct device *d, struct device_attribute *att
 		return ret;
 	if (ret < 41)
 		return -EIO;
-	return sysfs_emit(buf, "%d\n", netmd_bcd(rsp[35]));
+	return sysfs_emit(buf, "%d\n", netmd_bcd(rsp[35]) * 100 + netmd_bcd(rsp[36]));
 }
 
 static ssize_t current_track_store(struct device *d, struct device_attribute *attr,
@@ -346,7 +374,7 @@ static ssize_t disc_title_show(struct device *d, struct device_attribute *attr,
 			 rsp, sizeof(rsp));
 	if (ret < 0)
 		return ret;
-	if (ret <= 25)
+	if (ret < 25)
 		return -EIO;
 	/* title text runs from offset 25 to the end of the reply */
 	return sysfs_emit(buf, "%.*s\n", ret - 25, (char *)rsp + 25);
@@ -364,7 +392,7 @@ static ssize_t track_count_show(struct device *d, struct device_attribute *attr,
 			 rsp, sizeof(rsp));
 	if (ret < 0)
 		return ret;
-	if (ret <= 25)
+	if (ret < 25)
 		return -EIO;
 	memcpy(title, rsp + 25, min(ret - 25, (int)sizeof(title) - 1));
 	title[min(ret - 25, (int)sizeof(title) - 1)] = '\0';

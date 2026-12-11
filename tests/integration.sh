@@ -65,8 +65,8 @@ echo "   cat /sys/class/misc/netmd-raw/vendor_id"
 echo "   sudo rmmod netmd_raw"
 echo
 echo "   # 3. Dump the raw status response over userspace:"
-echo "   #    bytes 27-28 must be the operating status word"
-echo "   #    (c375 playing, c37d paused, c5ff stopped)"
+echo "   #    first byte 0x09, track BCD at 35-36, timecode at 37-40;"
+echo "   #    no operating-status field (verified on MZ-NF610)"
 echo "   $PROJ_DIR/userspace/netmd-ctl/netmd-ctl send-raw 00180980010430880200308805003000030030000200ff0000000000"
 echo "   $PROJ_DIR/userspace/netmd-ctl/netmd-ctl status"
 echo

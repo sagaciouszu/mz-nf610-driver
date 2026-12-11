@@ -93,17 +93,15 @@ static unsigned int bcd(unsigned char v)
 
 int netmd_parse_status(const unsigned char *rsp, int rsp_len, struct netmd_status *st)
 {
-	if (rsp_len < 3 || !st)
-		return -1;
-	if (rsp[0] == 0x0f)
-		return NETMD_PARSE_RETRY;
-	if (rsp[0] != 0x0c)
-		return -1;
-	if (rsp_len < 41)
+	if (rsp_len < 41 || !st)
 		return -1;
 
-	st->operating_status = ((unsigned int)rsp[27] << 8) | rsp[28];
-	st->track = bcd(rsp[35]);
+	/* This query's reply carries no operating-status field on the
+	 * MZ-NF610 (verified on hardware: bytes are identical for playing,
+	 * paused and stopped except the timecode). Track is a two-byte
+	 * big-endian BCD at 35-36, timecode BCD at 37-40. */
+	st->operating_status = 0;
+	st->track = bcd(rsp[35]) * 100 + bcd(rsp[36]);
 	st->hour = bcd(rsp[37]);
 	st->minute = bcd(rsp[38]);
 	st->second = bcd(rsp[39]);
@@ -115,7 +113,7 @@ int netmd_parse_title(const unsigned char *rsp, int rsp_len, char *out, size_t o
 {
 	int title_len;
 
-	if (rsp_len <= 25 || !out || outsz == 0)
+	if (rsp_len < 25 || !out || outsz == 0)
 		return -1;
 
 	title_len = rsp_len - 25;

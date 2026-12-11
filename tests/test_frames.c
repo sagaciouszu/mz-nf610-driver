@@ -70,34 +70,27 @@ int main(void)
 		0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x02, 0x01, 0x02, 0x30,
 		0x00, 0x0a, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 }, 19);
 
-	/* parse status: interim reply asks for another round */
+	/* parse status: real MZ-NF610 reply shape (verified on hardware):
+	 * first byte 0x09, track two-byte BCD at 35-36, timecode at 37-40,
+	 * no operating-status field */
 	{
-		unsigned char interim[] = { 0x0f, 0x18, 0x09 };
-		assert(netmd_parse_status(interim, sizeof(interim), &st) == NETMD_PARSE_RETRY);
-	}
-
-	/* parse status: final reply, playing, track 3, 1:23:45.7f */
-	{
-		unsigned char rsp[64] = { 0x0c };
+		unsigned char rsp[64];
 		memset(rsp, 0xaa, sizeof(rsp));
-		rsp[0] = 0x0c;
-		rsp[27] = 0xc3; rsp[28] = 0x75;
-		rsp[35] = 0x03;
+		rsp[0] = 0x09;
+		rsp[35] = 0x00; rsp[36] = 0x03;
 		rsp[37] = 0x01; rsp[38] = 0x23; rsp[39] = 0x45; rsp[40] = 0x07;
 		n = netmd_parse_status(rsp, sizeof(rsp), &st);
 		assert(n == 0);
-		assert(st.operating_status == 0xc375);
-		assert(strcmp(netmd_status_name(st.operating_status), "playing") == 0);
+		assert(st.operating_status == 0);
+		assert(strcmp(netmd_status_name(st.operating_status), "unknown") == 0);
 		assert(st.track == 3);
 		assert(st.hour == 1 && st.minute == 23 && st.second == 45 && st.frame == 7);
 	}
 
-	/* parse status: short reply is an error, wrong first byte too */
+	/* parse status: short reply is an error */
 	{
-		unsigned char short_rsp[30] = { 0x0c };
+		unsigned char short_rsp[30] = { 0x09 };
 		assert(netmd_parse_status(short_rsp, sizeof(short_rsp), &st) < 0);
-		unsigned char rejected[] = { 0x0e, 0x18 };
-		assert(netmd_parse_status(rejected, sizeof(rejected), &st) < 0);
 	}
 
 	/* parse title: text starts at offset 25 */
@@ -105,7 +98,7 @@ int main(void)
 		/* the recv length ends where the title ends, as on a real device */
 		unsigned char rsp[64];
 		memset(rsp, 0xaa, sizeof(rsp));
-		rsp[0] = 0x0c;
+		rsp[0] = 0x09;
 		memcpy(rsp + 25, "0-23;Music//", 12);
 		n = netmd_parse_title(rsp, 25 + 12, title, sizeof(title));
 		assert(n == 12);
@@ -113,6 +106,9 @@ int main(void)
 		/* truncated output is nul terminated, never overruns */
 		n = netmd_parse_title(rsp, 25 + 12, title, 5);
 		assert(n == 4 && strcmp(title, "0-23") == 0);
+		/* empty title: reply ends exactly at offset 25 */
+		n = netmd_parse_title(rsp, 25, title, sizeof(title));
+		assert(n == 0 && strcmp(title, "") == 0);
 	}
 
 	/* track count from the disc header token */

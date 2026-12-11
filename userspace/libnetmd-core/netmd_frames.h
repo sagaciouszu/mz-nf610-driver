@@ -3,9 +3,6 @@
 
 #include <stddef.h>
 
-/* an interim 0x0f reply: the command was accepted, poll again */
-#define NETMD_PARSE_RETRY 1
-
 /* playback control codes, frame 00 18 C3 FF <code> 00 00 00 */
 #define NETMD_PLAY_PLAY   0x75
 #define NETMD_PLAY_PAUSE  0x7d
@@ -36,8 +33,7 @@ int netmd_build_status_query(unsigned char *out);
 int netmd_build_disc_title_query(unsigned char *out);
 int netmd_build_track_title_query(unsigned track, unsigned char *out);
 
-/* parsers: 0 on success, NETMD_PARSE_RETRY for an interim reply,
- * negative on error */
+/* parsers: 0 on success, negative on error */
 int netmd_parse_status(const unsigned char *rsp, int rsp_len, struct netmd_status *st);
 int netmd_parse_title(const unsigned char *rsp, int rsp_len, char *out, size_t outsz);
 int netmd_parse_track_count(const char *disc_title);

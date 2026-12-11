@@ -29,7 +29,8 @@ int netmd_open(struct netmd_context *ctx, int index, struct netmd_dev_handle **o
 void netmd_close(struct netmd_dev_handle *dev);
 
 /* full poll, send, receive round trip; returns the reply length or a
- * negative errno-style value; replies starting 0x0f are waited out */
+ * negative error value. The first reply frame is the response, as in the
+ * reference transport (MZ-NF610 replies start with 0x09, not 0x0c). */
 int netmd_exchange(struct netmd_dev_handle *dev, const unsigned char *cmd,
 		   size_t cmd_len, unsigned char *rsp, size_t rsp_max);
 

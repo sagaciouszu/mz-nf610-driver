@@ -24,6 +24,9 @@ checks = {
   "raw open rechecks disconnected under io_mutex after pinning": (
       "disconnected" in raw_open and "io_mutex" in raw_open and
       raw_open.index("kref_get") < raw_open.index("disconnected")),
+  "sysfs exch uses heap buffers for USB DMA (no stack transfers)": (
+      "kmalloc" in between(sysfs, "static int netmd_exch", "static int netmd_build_goto") and
+      "kmalloc" in between(sysfs, "static int netmd_recv_msg", "netmd_exch")),
   "sysfs open rechecks disconnected under dev lock after pinning": (
       "disconnected" in sysfs_open and "&dev->lock" in sysfs_open and
       sysfs_open.index("kref_get") < sysfs_open.index("disconnected")),
