@@ -27,6 +27,7 @@ checks = {
   "sysfs exch uses heap buffers for USB DMA (no stack transfers)": (
       "kmalloc" in between(sysfs, "static int netmd_exch", "static int netmd_build_goto") and
       "kmalloc" in between(sysfs, "static int netmd_recv_msg", "netmd_exch")),
+  "move_track same-position guard present (kernel)": "start == finish" in sysfs,
   "sysfs open rechecks disconnected under dev lock after pinning": (
       "disconnected" in sysfs_open and "&dev->lock" in sysfs_open and
       sysfs_open.index("kref_get") < sysfs_open.index("disconnected")),

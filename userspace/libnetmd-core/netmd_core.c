@@ -412,8 +412,15 @@ int netmd_set_playmode(struct netmd_dev_handle *dev, unsigned mode)
 int netmd_move_track(struct netmd_dev_handle *dev, unsigned start, unsigned finish)
 {
 	unsigned char cmd[16];
-	int n = netmd_build_move_track(start, finish, cmd);
+	int n;
 
+	if (!dev)
+		return -1;
+	/* moving a track to its own position wedges this firmware
+	 * (observed on MZ-NF610 hardware); treat it as a no-op */
+	if (start == finish)
+		return 0;
+	n = netmd_build_move_track(start, finish, cmd);
 	return exch_simple(dev, cmd, n);
 }
 

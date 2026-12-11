@@ -566,6 +566,9 @@ static ssize_t move_track_store(struct device *d, struct device_attribute *attr,
 	if (sscanf(buf, "%u %u", &start, &finish) != 2 ||
 	    start > 65535 || finish > 65535)
 		return -EINVAL;
+	/* same-position moves wedge this firmware (observed on hardware) */
+	if (start == finish)
+		return count;
 	frame_len = netmd_build_move_track(start, finish, frame);
 	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
 	return ret < 0 ? ret : count;
