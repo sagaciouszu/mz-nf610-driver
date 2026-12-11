@@ -22,14 +22,20 @@ cc -I"$PROJ_DIR/include" -I"$PROJ_DIR/userspace/libnetmd-core" -Wall -Wextra -We
 echo "  OK: Frame unit tests pass"
 cc -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_api_guards.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_core.c" \
-	"$PROJ_DIR/userspace/libnetmd-core/netmd_frames.c" $(pkg-config --cflags --libs libusb-1.0) \
+	"$PROJ_DIR/userspace/libnetmd-core/netmd_frames.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_secure.c" \
+	$(pkg-config --cflags --libs libusb-1.0) $(pkg-config --cflags --libs libgcrypt) \
 	-o /opt/vault/tmp/opencode/test_api_guards
 /opt/vault/tmp/opencode/test_api_guards
 make -C "$PROJ_DIR/userspace/libnetmd-core" >/dev/null 2>&1 || make -C "$PROJ_DIR/userspace/libnetmd-core" >/dev/null
 cc -I"$PROJ_DIR/userspace/netmd-ctl" -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_cli_parse.c" "$PROJ_DIR/userspace/libnetmd-core/libnetmd-core.a" \
-	$(pkg-config --cflags --libs libusb-1.0) -o /opt/vault/tmp/opencode/test_cli_parse
+	$(pkg-config --cflags --libs libusb-1.0) $(pkg-config --cflags --libs libgcrypt) \
+	-o /opt/vault/tmp/opencode/test_cli_parse
 /opt/vault/tmp/opencode/test_cli_parse
+cc -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
+	"$PROJ_DIR/tests/test_secure.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_secure.c" \
+	$(pkg-config --cflags --libs libgcrypt) -o /opt/vault/tmp/opencode/test_secure
+/opt/vault/tmp/opencode/test_secure
 python3 "$PROJ_DIR/tests/test_kernel_races.py"
 python3 "$PROJ_DIR/tests/test_sysfs_multiunit.py"
 echo "  OK: Audit regression tests pass"

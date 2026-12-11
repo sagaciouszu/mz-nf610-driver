@@ -1,9 +1,13 @@
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <libusb-1.0/libusb.h>
 
+#include <gcrypt.h>
+
 #include "netmd_core.h"
+#include "netmd_secure.h"
 
 #define NETMD_POLL_TRIES	30
 #define NETMD_POLL_TIMEOUT_MS	1000
@@ -61,6 +65,12 @@ static int netmd_poll(libusb_device_handle *usb, unsigned char *pollbuf, int tri
 			return -1;
 		if (pollbuf[0] != 0)
 			return pollbuf[2];
+		/* the device answers "not ready" immediately; pace retries
+		 * 1s apart like the reference transport, otherwise all
+		 * tries burn in milliseconds while e.g. a bulk transfer
+		 * is still being flashed to disc */
+		if (i + 1 < tries)
+			usleep(1000000);
 	}
 	return 0;
 }
@@ -731,6 +741,383 @@ out:
 	free(order);
 	free(block);
 	free(final_order);
+	return ret;
+}
+
+/* ---- secure session / track recording (reference secure.c protocol) ---- */
+
+static const unsigned char netmd_rootkey[16] = {
+	0x13, 0x37, 0x13, 0x37, 0x13, 0x37, 0x13, 0x37,
+	0x13, 0x37, 0x13, 0x37, 0x13, 0x37, 0x13, 0x37 };
+static const unsigned char netmd_kek[8] = {
+	0x14, 0xe3, 0x83, 0x4e, 0xe2, 0xd3, 0xcc, 0xa5 };
+static const unsigned char netmd_contentid[20] = {
+	0x01, 0x0f, 0x50, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x48,
+	0xa2, 0x8d, 0x3e, 0x1a, 0x3b, 0x0c, 0x44, 0xaf, 0x2f, 0xa0 };
+
+static const unsigned char *secure_payload(const unsigned char *rsp, int off)
+{
+	return rsp + off;
+}
+
+static unsigned int rd16be(const unsigned char *p)
+{
+	return ((unsigned int)p[0] << 8) | p[1];
+}
+
+static int secure_send(struct netmd_dev_handle *dev, unsigned char cmd,
+		       const unsigned char *data, size_t data_len)
+{
+	if (getenv("NETMD_DEBUG"))
+		fprintf(stderr, "secure_send cmd=%02x len=%zu\n", cmd, data_len);
+	unsigned char *req;
+	int reqlen, ret;
+
+	req = malloc(12 + data_len);
+	if (!req)
+		return -1;
+	reqlen = netmd_secure_build_request(cmd, data, data_len, req, 12 + data_len);
+	if (reqlen < 0) {
+		free(req);
+		return -1;
+	}
+	ret = netmd_send_msg(dev->usb, req, (size_t)reqlen);
+	free(req);
+	return ret < 0 ? -1 : 0;
+}
+
+static int secure_recv(struct netmd_dev_handle *dev, unsigned char cmd,
+		       unsigned char expected, unsigned char *rsp, size_t rsp_max,
+		       int *payload_off)
+{
+	int ret = netmd_recv_msg(dev->usb, rsp, rsp_max);
+
+	if (getenv("NETMD_DEBUG"))
+		fprintf(stderr, "secure_recv cmd=%02x exp=%02x ret=%d b0=%02x\n",
+			cmd, expected, ret, ret > 0 ? rsp[0] : 0);
+
+	if (ret < 0)
+		return ret;
+	if (netmd_secure_parse_response(rsp, ret, cmd, expected, payload_off) < 0)
+		return -1;
+	return ret;
+}
+
+static int secure_exch(struct netmd_dev_handle *dev, unsigned char cmd,
+		       const unsigned char *data, size_t data_len,
+		       unsigned char *rsp, size_t rsp_max, int *payload_off)
+{
+	if (secure_send(dev, cmd, data, data_len) < 0)
+		return -1;
+	return secure_recv(dev, cmd, NETMD_SEC_ACCEPTED, rsp, rsp_max, payload_off);
+}
+
+static int secure_enter_session(struct netmd_dev_handle *dev)
+{
+	unsigned char rsp[NETMD_RSP_MAX];
+	int off;
+
+	return secure_exch(dev, 0x80, NULL, 0, rsp, sizeof(rsp), &off) < 0 ? -1 : 0;
+}
+
+static int secure_leave_session(struct netmd_dev_handle *dev)
+{
+	unsigned char rsp[NETMD_RSP_MAX];
+	int off;
+
+	return secure_exch(dev, 0x81, NULL, 0, rsp, sizeof(rsp), &off) < 0 ? -1 : 0;
+}
+
+static int secure_set_protection(struct netmd_dev_handle *dev, unsigned char mode)
+{
+	unsigned char data[5] = {0x00, 0x01, 0x00, 0x00, mode};
+	unsigned char rsp[NETMD_RSP_MAX];
+	int off, ret;
+
+	ret = secure_exch(dev, 0x2b, data, sizeof(data), rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	return memcmp(secure_payload(rsp, off), data, sizeof(data)) == 0 ? 0 : -1;
+}
+
+static int secure_send_key_data(struct netmd_dev_handle *dev)
+{
+	unsigned char data[78], rsp[NETMD_RSP_MAX];
+	const unsigned char *p;
+	int n = netmd_secure_build_key_data(data, sizeof(data));
+	int off, ret;
+
+	if (n < 0)
+		return -1;
+	ret = secure_exch(dev, 0x12, data, (size_t)n, rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	p = secure_payload(rsp, off);
+	if (ret < off + 6 || rd16be(p) != 72 || rd16be(p + 2) != 0 ||
+	    rd16be(p + 4) != 72)
+		return -1;
+	return 0;
+}
+
+static int secure_session_key_exchange(struct netmd_dev_handle *dev,
+				       const unsigned char hostnonce[8],
+				       unsigned char devnonce[8])
+{
+	unsigned char data[11] = {0x00, 0x00, 0x00};
+	unsigned char rsp[NETMD_RSP_MAX];
+	const unsigned char *p;
+	int off, ret;
+
+	memcpy(data + 3, hostnonce, 8);
+	ret = secure_exch(dev, 0x20, data, sizeof(data), rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	p = secure_payload(rsp, off);
+	if (ret < off + 11 || p[0] != 0 || p[1] != 0 || p[2] != 0)
+		return -1;
+	memcpy(devnonce, p + 3, 8);
+	return 0;
+}
+
+static int secure_setup_download(struct netmd_dev_handle *dev,
+				 const unsigned char sessionkey[8])
+{
+	unsigned char data[32 + 2];
+	unsigned char rsp[NETMD_RSP_MAX];
+	unsigned char iv[8] = {0};
+	int off, ret;
+
+	data[0] = 0x00;
+	data[1] = 0x00;
+	memset(data + 2, 0x01, 4);
+	memcpy(data + 6, netmd_contentid, 20);
+	memcpy(data + 26, netmd_kek, 8);
+	if (netmd_des_cbc_encrypt(sessionkey, iv, data + 2, 32) < 0)
+		return -1;
+	ret = secure_exch(dev, 0x22, data, sizeof(data), rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	return secure_payload(rsp, off)[0] == 0x00 &&
+	       secure_payload(rsp, off)[1] == 0x00 ? 0 : -1;
+}
+
+static int secure_forget_key(struct netmd_dev_handle *dev)
+{
+	unsigned char data[3] = {0x00, 0x00, 0x00};
+	unsigned char rsp[NETMD_RSP_MAX];
+	int off, ret;
+
+	ret = secure_exch(dev, 0x21, data, sizeof(data), rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	return memcmp(secure_payload(rsp, off), data, sizeof(data)) == 0 ? 0 : -1;
+}
+
+static int secure_commit_track(struct netmd_dev_handle *dev, unsigned int track,
+			       const unsigned char sessionkey[8])
+{
+	unsigned char data[3 + 2 + 8];
+	unsigned char zeros[8] = {0};
+	unsigned char rsp[NETMD_RSP_MAX];
+	const unsigned char *p;
+	int off, ret;
+
+	data[0] = 0x00; data[1] = 0x10; data[2] = 0x01;
+	data[3] = (track >> 8) & 0xff;
+	data[4] = track & 0xff;
+	if (netmd_des_ecb_encrypt(sessionkey, zeros, data + 5) < 0)
+		return -1;
+	ret = secure_exch(dev, 0x48, data, sizeof(data), rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	p = secure_payload(rsp, off);
+	if (ret < off + 5 || memcmp(p, data, 3) != 0 || rd16be(p + 3) != track)
+		return -1;
+	return 0;
+}
+
+static int secure_send_track(struct netmd_dev_handle *dev, int wireformat,
+			     unsigned char discformat,
+			     struct netmd_packetizer *prep,
+			     const unsigned char *plain_padded,
+			     const unsigned char sessionkey[8],
+			     unsigned int *track_out)
+{
+	static const unsigned char cmdhdr[] = {0x00, 0x01, 0x00, 0x10, 0x01};
+	unsigned char cmd[sizeof(cmdhdr) + 2 + 1 + 1 + 1 + 4 + 4];
+	unsigned char rsp[NETMD_RSP_MAX];
+	unsigned char *buf = cmd + sizeof(cmdhdr);
+	const unsigned char *p;
+	size_t frame_size = netmd_secure_frame_size(wireformat);
+	size_t padded = netmd_packetizer_padded_length(prep);
+	size_t totalbytes = frame_size * netmd_packetizer_frames(prep) + 24;
+	size_t offset = 0;
+	int off, ret, first = 1;
+
+	memcpy(cmd, cmdhdr, sizeof(cmdhdr));
+	*buf++ = 0xff; *buf++ = 0xff;
+	*buf++ = 0x00;
+	*buf++ = wireformat & 0xff;
+	*buf++ = discformat;
+	*buf++ = (netmd_packetizer_frames(prep) >> 24) & 0xff;
+	*buf++ = (netmd_packetizer_frames(prep) >> 16) & 0xff;
+	*buf++ = (netmd_packetizer_frames(prep) >> 8) & 0xff;
+	*buf++ = netmd_packetizer_frames(prep) & 0xff;
+	*buf++ = (totalbytes >> 24) & 0xff;
+	*buf++ = (totalbytes >> 16) & 0xff;
+	*buf++ = (totalbytes >> 8) & 0xff;
+	*buf++ = totalbytes & 0xff;
+
+	if (secure_send(dev, 0x28, cmd, sizeof(cmd)) < 0)
+		return -1;
+	ret = secure_recv(dev, 0x28, NETMD_SEC_INTERIM, rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	p = secure_payload(rsp, off);
+	if (ret < off + 8 || memcmp(p, cmdhdr, sizeof(cmdhdr)) != 0 || p[7] != 0x00)
+		return -1;
+
+	while (offset < padded) {
+		size_t chunk = first ? (size_t)0x800000 - 24 : (size_t)0x800000;
+		unsigned char *enc, *packet;
+		unsigned char first_iv[8];
+		size_t packet_len;
+		int transferred = 0;
+
+		if (chunk > padded - offset)
+			chunk = padded - offset;
+		memcpy(first_iv, netmd_packetizer_iv(prep), 8);
+		enc = malloc(chunk);
+		if (!enc)
+			return -1;
+		if (netmd_packetizer_encrypt(prep, plain_padded + offset, chunk, enc) < 0) {
+			free(enc);
+			return -1;
+		}
+		packet_len = chunk + (first ? 24 : 0);
+		packet = malloc(packet_len);
+		if (!packet) {
+			free(enc);
+			return -1;
+		}
+		if (first) {
+			int i;
+			for (i = 0; i < 8; i++)
+				packet[i] = (padded >> (56 - 8 * i)) & 0xff;
+			memcpy(packet + 8, netmd_packetizer_key(prep), 8);
+			memcpy(packet + 16, first_iv, 8);
+			memcpy(packet + 24, enc, chunk);
+		} else {
+			memcpy(packet, enc, chunk);
+		}
+		free(enc);
+		ret = libusb_bulk_transfer(dev->usb, 0x02, packet, (int)packet_len,
+					   &transferred, 80000);
+		if (getenv("NETMD_DEBUG"))
+			fprintf(stderr, "bulk off=%zu len=%zu ret=%d transferred=%d\n",
+				offset, packet_len, ret, transferred);
+		free(packet);
+		if (ret < 0 || transferred != (int)packet_len)
+			return -1;
+		offset += chunk;
+		first = 0;
+	}
+
+	ret = secure_recv(dev, 0x28, NETMD_SEC_ACCEPTED, rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		return -1;
+	p = secure_payload(rsp, off);
+	if (ret < off + 18 || memcmp(p, cmdhdr, sizeof(cmdhdr)) != 0 || p[7] != 0x00)
+		return -1;
+	*track_out = rd16be(p + 5);
+	{
+		unsigned char reply[32];
+		unsigned char iv[8] = {0};
+
+		memcpy(reply, p + 18, 32);
+		(void)sessionkey;
+		(void)netmd_des_cbc_decrypt(sessionkey, iv, reply, sizeof(reply));
+	}
+	return 0;
+}
+
+int netmd_record_track(struct netmd_dev_handle *dev, const unsigned char *data,
+		       size_t data_len, int channels_mono, const char *title,
+		       unsigned int *track_out)
+{
+	return netmd_record_track_fmt(dev, data, data_len, channels_mono, title,
+				      track_out, NETMD_WF_PCM,
+				      channels_mono ? NETMD_DISCFMT_SP_MONO
+						    : NETMD_DISCFMT_SP_STEREO);
+}
+
+int netmd_record_track_fmt(struct netmd_dev_handle *dev, const unsigned char *data,
+			   size_t data_len, int channels_mono, const char *title,
+			   unsigned int *track_out, int wireformat,
+			   unsigned char discformat)
+{
+	unsigned char hostnonce[8], devnonce[8], sessionkey[8];
+	struct netmd_packetizer *prep = NULL;
+	unsigned char *plain = NULL;
+	size_t frame_size, padded, i;
+	int ret = -1;
+
+	if (!dev || !data || data_len == 0)
+		return -1;
+	frame_size = netmd_secure_frame_size(wireformat);
+	if (channels_mono)
+		frame_size /= 2;
+	padded = netmd_secure_padded_length(data_len, frame_size);
+	plain = calloc(1, padded);
+	if (!plain)
+		return -1;
+	if (wireformat == NETMD_WF_PCM) {
+		/* WAV samples are little-endian; the device expects swapped */
+		for (i = 0; i + 1 < data_len; i += 2) {
+			plain[i] = data[i + 1];
+			plain[i + 1] = data[i];
+		}
+	} else {
+		memcpy(plain, data, data_len);
+	}
+
+	/* best effort, as in the reference client */
+	(void)secure_leave_session(dev);
+	if (secure_set_protection(dev, 0x01) < 0)
+		goto out;
+	if (secure_enter_session(dev) < 0)
+		goto out;
+	if (secure_send_key_data(dev) < 0)
+		goto out;
+	gcry_randomize(hostnonce, sizeof(hostnonce), GCRY_STRONG_RANDOM);
+	if (secure_session_key_exchange(dev, hostnonce, devnonce) < 0)
+		goto out;
+	if (netmd_secure_session_key(netmd_rootkey, hostnonce, devnonce, sessionkey) < 0)
+		goto out;
+	if (secure_setup_download(dev, sessionkey) < 0)
+		goto out;
+	if (netmd_packetizer_create(&prep, data_len, frame_size, netmd_kek) < 0)
+		goto out;
+	if (secure_send_track(dev, wireformat, discformat,
+			      prep, plain, sessionkey, track_out) < 0)
+		goto out;
+	if (netmd_cache_toc(dev) < 0)
+		goto out;
+	if (title && netmd_set_track_title(dev, *track_out, title) < 0)
+		goto out;
+	if (netmd_sync_toc(dev) < 0)
+		goto out;
+	if (secure_commit_track(dev, *track_out, sessionkey) < 0)
+		goto out;
+	ret = 0;
+out:
+	if (prep)
+		netmd_packetizer_destroy(prep);
+	free(plain);
+	if (dev) {
+		(void)secure_forget_key(dev);
+		(void)secure_leave_session(dev);
+	}
 	return ret;
 }
 int netmd_get_track_count(struct netmd_dev_handle *dev)

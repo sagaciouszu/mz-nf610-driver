@@ -6,6 +6,7 @@
 #include <libusb-1.0/libusb.h>
 
 #include "netmd_core.h"
+#include "netmd_secure.h"
 
 static void usage(FILE *out, const char *prog)
 {
@@ -41,6 +42,7 @@ static void usage(FILE *out, const char *prog)
 		"  goto-time <track> <h:mm:ss>  seek to a position\n"
 		"  track-bitrate <n>  print encoding/channel\n"
 		"  track-flags <n>    print track flags\n"
+		"  record <wav> [title]  record a 44.1kHz 16-bit PCM WAV\n"
 		"  send-raw <hex bytes> send one frame, print the reply in hex\n",
 		prog);
 }
@@ -55,6 +57,30 @@ static int need_device(struct netmd_context *ctx, struct netmd_dev_handle **dev)
 		return -1;
 	}
 	return 0;
+}
+
+static unsigned char *read_whole_file(const char *path, size_t *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	unsigned char *buf;
+	long size;
+
+	if (!f)
+		return NULL;
+	if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0 ||
+	    fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return NULL;
+	}
+	buf = malloc((size_t)size);
+	if (!buf || fread(buf, 1, (size_t)size, f) != (size_t)size) {
+		free(buf);
+		fclose(f);
+		return NULL;
+	}
+	fclose(f);
+	*len_out = (size_t)size;
+	return buf;
 }
 
 static int cmd_list(struct netmd_context *ctx)
@@ -195,7 +221,7 @@ static int is_device_command(const char *cmd)
 		"delete-track", "wipe", "cache-toc", "sync-toc",
 		"rename-disc", "rename-track", "disc-info", "group-add",
 		"group-delete", "group-rename", "group-put", "group-move",
-		"goto-time", "track-bitrate", "track-flags",
+		"goto-time", "track-bitrate", "track-flags", "record",
 	};
 	size_t i;
 
@@ -514,6 +540,54 @@ int main(int argc, char **argv)
 				ret = 1;
 			} else {
 				printf("0x%02x\n", flags);
+				ret = 0;
+			}
+		}
+	} else if (strcmp(cmd, "record") == 0) {
+		struct netmd_wav_info wi;
+		unsigned char *data;
+		size_t len;
+		unsigned int track;
+		const char *title;
+		char title_buf[256];
+
+		if (argc < 3) {
+			fprintf(stderr, "netmd-ctl: record needs a wav file\n");
+			ret = 1;
+		} else if (!(data = read_whole_file(argv[2], &len))) {
+			fprintf(stderr, "netmd-ctl: cannot read %s\n", argv[2]);
+			ret = 1;
+		} else if (netmd_wav_info(data, len, &wi) < 0) {
+			fprintf(stderr, "netmd-ctl: unsupported wav (need 44.1kHz 16-bit PCM)\n");
+			free(data);
+			ret = 1;
+		} else {
+			if (argc > 3) {
+				title = argv[3];
+			} else {
+				const char *base = strrchr(argv[2], '/');
+				const char *dot;
+				size_t tlen;
+
+				base = base ? base + 1 : argv[2];
+				dot = strrchr(base, '.');
+				tlen = dot ? (size_t)(dot - base) : strlen(base);
+				if (tlen >= sizeof(title_buf))
+					tlen = sizeof(title_buf) - 1;
+				memcpy(title_buf, base, tlen);
+				title_buf[tlen] = '\0';
+				title = title_buf;
+			}
+			ret = netmd_record_track_fmt(dev, data + wi.data_offset,
+						   wi.data_len, wi.channels_mono,
+						   title, &track, wi.wireformat,
+						   wi.discformat);
+			free(data);
+			if (ret < 0) {
+				fprintf(stderr, "netmd-ctl: recording failed\n");
+				ret = 1;
+			} else {
+				printf("recorded track %u\n", track);
 				ret = 0;
 			}
 		}

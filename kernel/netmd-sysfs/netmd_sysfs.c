@@ -89,6 +89,10 @@ static int netmd_poll(struct usb_device *udev, u8 *pollbuf, int tries)
 			return -EIO;
 		if (pollbuf[0] != 0)
 			return pollbuf[2];
+		/* pace retries 1s apart like the reference transport: the
+		 * device answers "not ready" immediately */
+		if (i + 1 < tries)
+			msleep(1000);
 	}
 	return 0;
 }

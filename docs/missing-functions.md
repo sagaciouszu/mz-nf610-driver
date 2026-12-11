@@ -56,8 +56,28 @@ hardware re-verification of the mirror additions is pending a sudo window.
 
 | Reference area | Why excluded |
 |---|---|
-| netmd_write_track (upload) | The reference header itself says "doesnt work yet"; uploading also needs the secure packet preparation below |
-| secure.c: netmd_send/recv_secure_msg, netmd_secure_real_recv_track (download), key-data exchange, netmd_secure_delete_track (signature-based) | Requires the Sony secure session (device keys/certificates) over the bulk endpoints; no documented public key material, and our target use is local playback control |
+| secure download (netmd_secure_recv_track) | Not yet implemented; the session establishment it shares with upload (enter, EKB send, session-key exchange, setup) is implemented, see below |
+| netmd_secure_delete_track (signature-based) | Deletes protected tracks using a device signature; plain delete-track covers unprotected tracks |
+
+## Upload (implemented)
+
+Recording works via the secure session in libnetmd/secure.c, reimplemented
+in netmd_secure.c plus the session sequence in netmd_core.c:
+leave/enter session, track-protection mode, EKB send-key-data (constants
+from the reference client), retailmac session-key derivation, setup
+download, DES-CBC packet preparation (first packet carries total length,
+encrypted packet key, and IV; per-packet IV chaining from the last
+plaintext block), bulk transfer on endpoint 0x02, interim/accepted
+handshake, TOC cache, title set, TOC sync, secure commit, key forget.
+Input is WAV: 44.1kHz 16-bit PCM (stereo/mono, byte-swapped internally)
+or pre-encoded ATRAC3 WAV (LP2/LP4 pass-through). Hardware-verified by
+recording PCM tracks to a blank MZ-NF610 disc and playing them back.
+Note: the poll pacing in both transports now sleeps 1s between
+not-ready polls (as the reference does); without it, post-bulkflash
+replies are missed because the device answers polls immediately.
+
+The older netmd_write_track (OMG-file transfer in libnetmd.c) remains
+unimplemented; the secure recorder supersedes it for WAV input.
 | libnetmd_extended.h response-parsing helpers (netmd_check_response_bulk, netmd_read_word, ...) | Internal helpers for the secure bulk protocol, not device operations |
 
 ## Kernel sysfs mirror gaps
