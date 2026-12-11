@@ -1,5 +1,8 @@
 #ifndef _NETMD_SECURE_H
 #define _NETMD_SECURE_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -106,4 +109,7 @@ struct netmd_wav_info {
 
 int netmd_wav_info(const unsigned char *data, size_t len, struct netmd_wav_info *info);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

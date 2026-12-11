@@ -19,3 +19,4 @@ tests/test_secure
 *.flac
 *.mp3
 *.aea
+userspace/netmd-gui/build/

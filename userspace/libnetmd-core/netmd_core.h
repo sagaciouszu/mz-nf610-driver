@@ -1,5 +1,8 @@
 #ifndef _NETMD_CORE_H
 #define _NETMD_CORE_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -80,4 +83,7 @@ int netmd_rename_group(struct netmd_dev_handle *dev, int group, const char *name
 int netmd_put_track_in_group(struct netmd_dev_handle *dev, unsigned track, int group);
 int netmd_move_group(struct netmd_dev_handle *dev, int group, unsigned new_track);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -1,5 +1,8 @@
 #ifndef _NETMD_FRAMES_H
 #define _NETMD_FRAMES_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #include <stddef.h>
 
@@ -101,4 +104,7 @@ int netmd_disc_info_move_group(struct netmd_disc_info *info, int group, unsigned
 
 const char *netmd_status_name(unsigned int operating_status);
 
+#ifdef __cplusplus
+}
+#endif
 #endif
