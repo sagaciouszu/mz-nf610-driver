@@ -1,0 +1,54 @@
+#ifndef _NETMD_CORE_H
+#define _NETMD_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "netmd_frames.h"
+
+struct netmd_context;
+struct netmd_dev_handle;
+
+struct netmd_device_info {
+	uint16_t vendor_id;
+	uint16_t product_id;
+	char vendor_name[64];
+	char product_name[64];
+	char serial[64];
+};
+
+int netmd_context_init(struct netmd_context **ctx);
+void netmd_context_deinit(struct netmd_context *ctx);
+
+/* fill up to max entries, returns the count found; names are filled only
+ * when the device node is readable, so an unprivileged list still works */
+int netmd_device_list(struct netmd_context *ctx, struct netmd_device_info *out, int max);
+
+/* index refers to netmd_device_list output */
+int netmd_open(struct netmd_context *ctx, int index, struct netmd_dev_handle **out);
+void netmd_close(struct netmd_dev_handle *dev);
+
+/* full poll, send, receive round trip; returns the reply length or a
+ * negative errno-style value; replies starting 0x0f are waited out */
+int netmd_exchange(struct netmd_dev_handle *dev, const unsigned char *cmd,
+		   size_t cmd_len, unsigned char *rsp, size_t rsp_max);
+
+int netmd_send_raw(struct netmd_dev_handle *dev, const unsigned char *cmd,
+		   size_t cmd_len, unsigned char *rsp, size_t rsp_max);
+
+int netmd_play(struct netmd_dev_handle *dev);
+int netmd_pause(struct netmd_dev_handle *dev);
+int netmd_stop(struct netmd_dev_handle *dev);
+int netmd_next(struct netmd_dev_handle *dev);
+int netmd_prev(struct netmd_dev_handle *dev);
+int netmd_restart(struct netmd_dev_handle *dev);
+int netmd_goto(struct netmd_dev_handle *dev, unsigned track);
+
+int netmd_get_status(struct netmd_dev_handle *dev, struct netmd_status *st);
+int netmd_get_track(struct netmd_dev_handle *dev, unsigned *track);
+int netmd_get_position(struct netmd_dev_handle *dev, struct netmd_status *st);
+int netmd_get_disc_title(struct netmd_dev_handle *dev, char *out, size_t outsz);
+int netmd_get_track_title(struct netmd_dev_handle *dev, unsigned track, char *out, size_t outsz);
+int netmd_get_track_count(struct netmd_dev_handle *dev);
+
+#endif

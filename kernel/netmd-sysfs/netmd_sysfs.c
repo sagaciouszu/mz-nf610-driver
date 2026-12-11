@@ -175,12 +175,17 @@ static int netmd_parse_track_count(const char *title)
 {
 	const char *semi = strchr(title, ';');
 	unsigned int n;
+	int span;
 
-	if (semi && semi[1] == '-') {
-		if (kstrtouint(semi + 2, 10, &n) == 0)
+	if (!semi)
+		return -EINVAL;
+	if (title[0] == '0' && title[1] == '-' &&
+	    kstrtouint(title + 2, 10, &n) == 0) {
+		span = (int)strspn(title + 2, "0123456789");
+		if (span > 0 && title + 2 + span == semi)
 			return (int)n;
 	}
-	if (semi && semi > title && title[0] == '0') {
+	if (title[0] == '0') {
 		int count = -1;
 		const char *p = title;
 
