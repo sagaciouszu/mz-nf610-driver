@@ -1,8 +1,9 @@
 # Missing-function inventory vs linux-minidisc libnetmd
 
-Source of truth: the reference public headers (libnetmd.h, playercontrol.h,
-netmd_dev.h, libnetmd_extended.h, secure.h) and implementations in
-linux-minidisc/libnetmd. "Ours" = libnetmd-core (userspace) unless noted.
+The reference public headers (libnetmd.h, playercontrol.h, netmd_dev.h,
+libnetmd_extended.h, secure.h) and the implementations in
+linux-minidisc/libnetmd are the source of truth for this inventory.
+"Ours" means libnetmd-core (userspace) unless a row says otherwise.
 Kernel sysfs coverage is listed separately at the end.
 
 ## Implemented (original suite)
@@ -14,7 +15,7 @@ Player: play, pause, stop, next, prev, restart, goto track
 Titles: get_disc_title (netmd_request_title), get_track_title, track count
 (parsed from the disc header token).
 
-## Tranche 1 (this change, hardware-verified on a blank MZ-NF610 disc)
+## Tranche 1 (hardware-verified on a blank MZ-NF610 disc)
 
 | Reference function | Ours | Notes |
 |---|---|---|
@@ -23,7 +24,7 @@ Titles: get_disc_title (netmd_request_title), get_track_title, track count
 | netmd_set_playmode | netmd_set_playmode, CLI playmode | Mode word at frame offset 10 |
 | netmd_move_track | netmd_move_track, CLI move-track | Words at offsets 9 and 14 |
 | netmd_cache_toc / netmd_sync_toc | netmd_cache_toc / netmd_sync_toc, CLI cache-toc / sync-toc | Differ at offset 6 |
-| netmd_get_disc_capacity | netmd_get_disc_capacity, CLI capacity | Times at reply offsets 27/34/41; on a blank disc "recorded" reads 0:04:30 (reference field label; likely TOC overhead) |
+| netmd_get_disc_capacity | netmd_get_disc_capacity, CLI capacity | Times at reply offsets 27/34/41; on a blank disc "recorded" reads 0:04:30 (the reference field label for recorded time; we do not know what it counts on a blank disc) |
 | netmd_request_track_time | netmd_get_track_time, CLI track-time | Minute/second/tenth BCD at reply offsets 28/29/30 |
 
 ## Tranche 2 (implemented)
@@ -35,11 +36,11 @@ queries (trackinformation.c), and the disc-header model
 (netmd_parse_disc_info / netmd_serialize_disc_info plus group
 create/delete/rename/put/move on the model; device-level via
 netmd_get_disc_info/netmd_write_disc_info and CLI disc-info/group-*).
-All verified on the blank disc (title and group write/read round-trips);
-track-title writing itself needs a disc with tracks to verify end to end.
-Kernel tranche-1 mirrors (ff/rew/cache-toc/sync-toc tokens, delete_track,
-move_track, playmode, capacity, track_time) are also implemented; kernel
-hardware re-verification of the mirror additions is pending a sudo window.
+Title and group write/read round-trips verified on the blank disc.
+Track-title writing shares the verified frame format; a write-then-readback
+on a real track is still untested. Kernel tranche-1 mirrors
+(ff/rew/cache-toc/sync-toc tokens, delete_track, move_track, playmode,
+capacity, track_time) are also implemented and hardware-verified.
 
 (Original tranche-2 plan follows for reference.)
 
@@ -56,8 +57,9 @@ hardware re-verification of the mirror additions is pending a sudo window.
 
 | Reference area | Why excluded |
 |---|---|
-| secure download (netmd_secure_recv_track) | Implemented per reference protocol (session, setup-download, cmd 0x30, bulk receive on EP 0x81, accepted handshake; CLI download). The MZ-NF610 firmware answers cmd 0x30 with NOT_IMPLEMENTED (0x08) in every session variant, while sibling secure commands (0x23 get UUID) work in the same session: checkout is simply not implemented on this model. Code retained for models that support it. |
+| secure download (netmd_secure_recv_track) | Implemented per reference protocol (session, setup-download, cmd 0x30, bulk receive on EP 0x81, accepted handshake; CLI download). The MZ-NF610 firmware answers cmd 0x30 with NOT_IMPLEMENTED (0x08) in every session variant, while sibling secure commands (0x23 get UUID) work in the same session: checkout is not implemented on this model. Code retained for models that support it. |
 | netmd_secure_delete_track (signature-based) | Deletes protected tracks using a device signature; plain delete-track covers unprotected tracks |
+| libnetmd_extended.h response-parsing helpers (netmd_check_response_bulk, netmd_read_word, ...) | Internal helpers for the secure bulk protocol, not device operations |
 
 ## Upload (implemented)
 
@@ -73,12 +75,11 @@ Input is WAV: 44.1kHz 16-bit PCM (stereo/mono, byte-swapped internally)
 or pre-encoded ATRAC3 WAV (LP2/LP4 pass-through). Hardware-verified by
 recording PCM tracks to a blank MZ-NF610 disc and playing them back.
 Note: the poll pacing in both transports now sleeps 1s between
-not-ready polls (as the reference does); without it, post-bulkflash
+not-ready polls (as the reference does); without it, post-transfer
 replies are missed because the device answers polls immediately.
 
 The older netmd_write_track (OMG-file transfer in libnetmd.c) remains
 unimplemented; the secure recorder supersedes it for WAV input.
-| libnetmd_extended.h response-parsing helpers (netmd_check_response_bulk, netmd_read_word, ...) | Internal helpers for the secure bulk protocol, not device operations |
 
 ## Kernel sysfs mirror gaps
 

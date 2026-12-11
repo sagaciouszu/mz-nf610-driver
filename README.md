@@ -1,4 +1,4 @@
-# Sony MZ-NF610 NetMD Linux Driver Suite
+# Sony MZ-NF610 NetMD Linux driver suite
 
 Linux driver ecosystem for the Sony MZ-NF610 NetMD MiniDisc recorder (USB ID `054c:00c9`).
 
@@ -7,8 +7,8 @@ Linux driver ecosystem for the Sony MZ-NF610 NetMD MiniDisc recorder (USB ID `05
 1. **UAPI Header** (`include/netmd_uapi.h`): Shared layout for ioctl commands and devinfo structures.
 2. **Raw Kernel Module** (`kernel/netmd-raw/`): Character device (`/dev/netmd-raw`) for direct control transfers, bulk I/O, and raw frame access.
 3. **Sysfs Kernel Module** (`kernel/netmd-sysfs/`): High-level sysfs driver (`/sys/class/netmd/netmd0/`) with embedded protocol engine for transport controls (`play`, `pause`, `stop`, `next`, `prev`, `restart`, `goto`) and disc status.
-4. **Core Library** (`userspace/libnetmd-core/`): Native C library (`libnetmd-core.a` / `.so`) providing clean C APIs over `libusb-1.0` for enumeration, transport commands, status parsing, and raw frame exchanges.
-5. **CLI Control Tool** (`userspace/netmd-ctl/`): Command-line utility to query status, inspect titles, control playback, and execute raw frame transfers.
+4. **Core Library** (`userspace/libnetmd-core/`): C library (`libnetmd-core.a` / `.so`) over `libusb-1.0`. It exposes enumeration, transport commands, status parsing, and raw frame exchange.
+5. **CLI Control Tool** (`userspace/netmd-ctl/`): Command-line utility to query status, inspect titles, control playback, and send raw frames.
 6. **udev Rules & DKMS** (`udev/`, `kernel/*/`): Hotplug permissions and DKMS build scripts for persistent out-of-tree kernel module management.
 
 ## Building
@@ -27,7 +27,7 @@ To test without installation:
 ./tests/integration.sh
 ```
 
-## Quick Start (Userspace CLI)
+## Quick start (userspace CLI)
 
 ```bash
 # List connected NetMD devices
@@ -52,7 +52,7 @@ To test without installation:
 ./userspace/netmd-ctl/netmd-ctl track-title 1
 ```
 
-## Hardware Installation (Root Required)
+## Hardware installation (root required)
 
 Copy udev rules to allow unprivileged access:
 

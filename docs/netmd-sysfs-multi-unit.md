@@ -1,4 +1,4 @@
-# netmd-sysfs multi-unit open: design notes
+# Design notes for multi-unit open in netmd-sysfs
 
 ## Problem
 
