@@ -30,6 +30,17 @@ static void usage(FILE *out, const char *prog)
 		"  capacity           print recorded/total/available times\n"
 		"  track-time <n>     print a track length\n"
 		"  cache-toc | sync-toc  TOC cache / sync\n"
+		"  rename-disc <title>   set the disc title\n"
+		"  rename-track <n> <title>  set a track title\n"
+		"  disc-info          print disc title and groups\n"
+		"  group-add <name>   create a group\n"
+		"  group-delete <idx> delete a group\n"
+		"  group-rename <idx> <name>  rename a group (0 = disc)\n"
+		"  group-put <track> <group>  move a track into a group\n"
+		"  group-move <group> <track>  move a group to a track\n"
+		"  goto-time <track> <h:mm:ss>  seek to a position\n"
+		"  track-bitrate <n>  print encoding/channel\n"
+		"  track-flags <n>    print track flags\n"
 		"  send-raw <hex bytes> send one frame, print the reply in hex\n",
 		prog);
 }
@@ -182,6 +193,9 @@ static int is_device_command(const char *cmd)
 		"goto", "disc-title", "track-title", "track-count", "send-raw",
 		"ff", "rew", "playmode", "capacity", "track-time", "move-track",
 		"delete-track", "wipe", "cache-toc", "sync-toc",
+		"rename-disc", "rename-track", "disc-info", "group-add",
+		"group-delete", "group-rename", "group-put", "group-move",
+		"goto-time", "track-bitrate", "track-flags",
 	};
 	size_t i;
 
@@ -373,6 +387,133 @@ int main(int argc, char **argv)
 				ret = 1;
 			} else {
 				printf("%u:%02u.%01u\n", tt.minute, tt.second, tt.tenth);
+				ret = 0;
+			}
+		}
+	} else if (strcmp(cmd, "rename-disc") == 0) {
+		if (argc < 3) {
+			fprintf(stderr, "netmd-ctl: rename-disc needs a title\n");
+			ret = 1;
+		} else {
+			ret = netmd_set_disc_title(dev, argv[2]) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "rename-track") == 0) {
+		unsigned track;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: rename-track needs a track and a title\n");
+			ret = 1;
+		} else {
+			ret = netmd_set_track_title(dev, track, argv[3]) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "disc-info") == 0) {
+		struct netmd_disc_info info;
+		int i;
+
+		ret = netmd_get_disc_info(dev, &info);
+		if (ret < 0) {
+			fprintf(stderr, "netmd-ctl: disc info query failed\n");
+			ret = 1;
+		} else {
+			for (i = 0; i < info.group_count; i++) {
+				const struct netmd_group *g = &info.groups[i];
+
+				printf("%d: %s", i, g->name[0] ? g->name : "(untitled)");
+				if (g->start) {
+					if (g->finish && g->finish != g->start)
+						printf(" [%u-%u]", g->start, g->finish);
+					else
+						printf(" [%u]", g->start);
+				}
+				printf("\n");
+			}
+			ret = 0;
+		}
+	} else if (strcmp(cmd, "group-add") == 0) {
+		if (argc < 3) {
+			fprintf(stderr, "netmd-ctl: group-add needs a name\n");
+			ret = 1;
+		} else {
+			ret = netmd_create_group(dev, argv[2]) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "group-delete") == 0) {
+		unsigned group;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &group)) {
+			fprintf(stderr, "netmd-ctl: group-delete needs a group index\n");
+			ret = 1;
+		} else {
+			ret = netmd_delete_group(dev, (int)group) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "group-rename") == 0) {
+		unsigned group;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &group)) {
+			fprintf(stderr, "netmd-ctl: group-rename needs an index and a name\n");
+			ret = 1;
+		} else {
+			ret = netmd_rename_group(dev, (int)group, argv[3]) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "group-put") == 0) {
+		unsigned track, group;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &track) ||
+		    parse_track_arg(argv[3], 65535, &group)) {
+			fprintf(stderr, "netmd-ctl: group-put needs a track and a group index\n");
+			ret = 1;
+		} else {
+			ret = netmd_put_track_in_group(dev, track, (int)group) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "group-move") == 0) {
+		unsigned group, track;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &group) ||
+		    parse_track_arg(argv[3], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: group-move needs a group index and a track\n");
+			ret = 1;
+		} else {
+			ret = netmd_move_group(dev, (int)group, track) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "goto-time") == 0) {
+		struct netmd_time tm = {0, 0, 0, 0};
+		unsigned track;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &track) ||
+		    sscanf(argv[3], "%u:%u:%u", &tm.hour, &tm.minute, &tm.second) != 3) {
+			fprintf(stderr, "netmd-ctl: goto-time needs a track and h:mm:ss\n");
+			ret = 1;
+		} else {
+			ret = netmd_set_time(dev, track, &tm) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "track-bitrate") == 0) {
+		unsigned track, encoding, channel;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: track-bitrate needs a track number\n");
+			ret = 1;
+		} else {
+			ret = netmd_get_track_bitrate(dev, track, &encoding, &channel);
+			if (ret < 0) {
+				fprintf(stderr, "netmd-ctl: track bitrate query failed\n");
+				ret = 1;
+			} else {
+				printf("encoding=%u channel=%u\n", encoding, channel);
+				ret = 0;
+			}
+		}
+	} else if (strcmp(cmd, "track-flags") == 0) {
+		unsigned track, flags;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: track-flags needs a track number\n");
+			ret = 1;
+		} else {
+			ret = netmd_get_track_flags(dev, track, &flags);
+			if (ret < 0) {
+				fprintf(stderr, "netmd-ctl: track flags query failed\n");
+				ret = 1;
+			} else {
+				printf("0x%02x\n", flags);
 				ret = 0;
 			}
 		}

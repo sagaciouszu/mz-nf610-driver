@@ -240,6 +240,65 @@ static int netmd_build_track_time_query(unsigned int track, u8 *out)
 	return sizeof(base);
 }
 
+static int netmd_build_set_title(int is_disc, unsigned int track,
+				   const char *title, size_t title_len,
+				   unsigned int old_size, u8 *out)
+{
+	static const u8 base_disc[] = {
+		0x00, 0x18, 0x07, 0x02, 0x20, 0x18, 0x01, 0x00, 0x00, 0x30,
+		0x00, 0x0a, 0x00, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	static const u8 base_track[] = {
+		0x00, 0x18, 0x07, 0x02, 0x20, 0x18, 0x02, 0x00, 0x00, 0x30,
+		0x00, 0x0a, 0x00, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+	memcpy(out, is_disc ? base_disc : base_track, 21);
+	if (!is_disc) {
+		out[7] = (track >> 8) & 0xff;
+		out[8] = track & 0xff;
+	}
+	out[16] = (u8)title_len;
+	out[20] = (u8)old_size;
+	memcpy(out + 21, title, title_len);
+	return 21 + title_len;
+}
+
+static int netmd_build_track_title_query_k(unsigned int track, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x02,
+				   0x00, 0x00, 0x30, 0x00, 0x0a, 0x00,
+				   0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[7] = (track >> 8) & 0xff;
+	out[8] = track & 0xff;
+	return sizeof(base);
+}
+
+static u8 netmd_to_bcd_single(unsigned int value)
+{
+	return (u8)(((value / 10) % 10) * 16 + (value % 10));
+}
+
+static int netmd_build_set_time_k(unsigned int track, unsigned int hour,
+				  unsigned int minute, unsigned int second,
+				  u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x50, 0xff, 0x00, 0x00,
+				   0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				   0x00, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	/* mirrors the reference proper_to_bcd(..., 2) byte order */
+	out[10] = netmd_to_bcd_single(track & 0xff);
+	if (track / 100)
+		out[9] = netmd_to_bcd_single((track / 100) & 0xff);
+	out[11] = netmd_to_bcd_single(hour);
+	out[12] = netmd_to_bcd_single(minute);
+	out[13] = netmd_to_bcd_single(second);
+	out[14] = 0;
+	return sizeof(base);
+}
+
 static u8 netmd_bcd(u8 v)
 {
 	return (u8)((v >> 4) * 10 + (v & 0x0f));
@@ -585,11 +644,140 @@ static ssize_t track_time_show(struct device *d, struct device_attribute *attr,
 			  netmd_bcd(rsp[29]), netmd_bcd(rsp[30]));
 }
 
+
+static int netmd_exch_set_title(struct netmd_sysfs_dev *dev, int is_disc,
+				unsigned int track, const char *title,
+				size_t title_len, unsigned int old_size)
+{
+	u8 *frame, rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	int ret;
+
+	frame = kmalloc(21 + title_len, GFP_KERNEL);
+	if (!frame)
+		return -ENOMEM;
+	frame_len = netmd_build_set_title(is_disc, track, title, title_len,
+					  old_size, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	kfree(frame);
+	return ret < 0 ? ret : 0;
+}
+
+static int netmd_current_track(struct netmd_sysfs_dev *dev, unsigned int *track)
+{
+	u8 rsp[NETMD_RSP_MAX];
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 41)
+		return -EIO;
+	*track = netmd_bcd(rsp[35]) * 100 + netmd_bcd(rsp[36]);
+	return 0;
+}
+
+static size_t netmd_copy_title_arg(const char *buf, size_t count, char *out, size_t outsz)
+{
+	size_t len = min(count, outsz - 1);
+
+	memcpy(out, buf, len);
+	while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r'))
+		len--;
+	out[len] = '\0';
+	return len;
+}
+
+static ssize_t disc_title_store(struct device *d, struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	char title[201];
+	u8 rsp[NETMD_RSP_MAX];
+	size_t len;
+	unsigned int old_size = 0;
+	int ret;
+
+	len = netmd_copy_title_arg(buf, count, title, sizeof(title));
+	ret = netmd_exch(dev, netmd_frame_disc_title, sizeof(netmd_frame_disc_title),
+			 rsp, sizeof(rsp));
+	if (ret >= 25)
+		old_size = ret - 25;
+	ret = netmd_exch_set_title(dev, 1, 0, title, len, old_size);
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t track_title_show(struct device *d, struct device_attribute *attr,
+				char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[19], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int track;
+	int ret;
+
+	ret = netmd_current_track(dev, &track);
+	if (ret < 0)
+		return ret;
+	if (!track)
+		return -ENODEV;
+	frame_len = netmd_build_track_title_query_k(track, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 25)
+		return -EIO;
+	return sysfs_emit(buf, "%.*s\n", ret - 25, (char *)rsp + 25);
+}
+
+static ssize_t track_title_store(struct device *d, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	char title[201];
+	u8 frame[19], rsp[NETMD_RSP_MAX];
+	size_t len, frame_len;
+	unsigned int track, old_size = 0;
+	int ret;
+
+	ret = netmd_current_track(dev, &track);
+	if (ret < 0)
+		return ret;
+	if (!track)
+		return -ENODEV;
+	len = netmd_copy_title_arg(buf, count, title, sizeof(title));
+	frame_len = netmd_build_track_title_query_k(track, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	if (ret >= 25)
+		old_size = ret - 25;
+	ret = netmd_exch_set_title(dev, 0, track, title, len, old_size);
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t goto_time_store(struct device *d, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[16], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int track, hour, minute, second;
+	int ret;
+
+	if (sscanf(buf, "%u %u:%u:%u", &track, &hour, &minute, &second) != 4)
+		return -EINVAL;
+	frame_len = netmd_build_set_time_k(track, hour, minute, second, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	return ret < 0 ? ret : count;
+}
+
 static DEVICE_ATTR_RW(control);
 static DEVICE_ATTR_RO(status);
 static DEVICE_ATTR_RO(position);
 static DEVICE_ATTR_RW(current_track);
-static DEVICE_ATTR_RO(disc_title);
+static DEVICE_ATTR_RW(disc_title);
+static DEVICE_ATTR_RW(track_title);
+static DEVICE_ATTR_WO(goto_time);
 static DEVICE_ATTR_RO(track_count);
 static DEVICE_ATTR_WO(delete_track);
 static DEVICE_ATTR_WO(move_track);
@@ -609,6 +797,8 @@ static struct attribute *netmd_attrs[] = {
 	&dev_attr_playmode.attr,
 	&dev_attr_capacity.attr,
 	&dev_attr_track_time.attr,
+	&dev_attr_track_title.attr,
+	&dev_attr_goto_time.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(netmd);

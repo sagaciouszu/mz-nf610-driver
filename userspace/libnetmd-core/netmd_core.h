@@ -65,4 +65,19 @@ int netmd_sync_toc(struct netmd_dev_handle *dev);
 int netmd_get_disc_capacity(struct netmd_dev_handle *dev, struct netmd_disc_capacity *cap);
 int netmd_get_track_time(struct netmd_dev_handle *dev, unsigned track, struct netmd_track_time *tt);
 
+int netmd_set_track_title(struct netmd_dev_handle *dev, unsigned track, const char *title);
+int netmd_set_disc_title(struct netmd_dev_handle *dev, const char *title);
+int netmd_set_time(struct netmd_dev_handle *dev, unsigned track, const struct netmd_time *tm);
+int netmd_get_track_bitrate(struct netmd_dev_handle *dev, unsigned track,
+			    unsigned int *encoding, unsigned int *channel);
+int netmd_get_track_flags(struct netmd_dev_handle *dev, unsigned track, unsigned int *flags);
+
+int netmd_get_disc_info(struct netmd_dev_handle *dev, struct netmd_disc_info *info);
+int netmd_write_disc_info(struct netmd_dev_handle *dev, const struct netmd_disc_info *info);
+int netmd_create_group(struct netmd_dev_handle *dev, const char *name);
+int netmd_delete_group(struct netmd_dev_handle *dev, int group);
+int netmd_rename_group(struct netmd_dev_handle *dev, int group, const char *name);
+int netmd_put_track_in_group(struct netmd_dev_handle *dev, unsigned track, int group);
+int netmd_move_group(struct netmd_dev_handle *dev, int group, unsigned new_track);
+
 #endif

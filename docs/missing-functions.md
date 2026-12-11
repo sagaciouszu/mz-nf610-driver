@@ -26,7 +26,22 @@ Titles: get_disc_title (netmd_request_title), get_track_title, track count
 | netmd_get_disc_capacity | netmd_get_disc_capacity, CLI capacity | Times at reply offsets 27/34/41; on a blank disc "recorded" reads 0:04:30 (reference field label; likely TOC overhead) |
 | netmd_request_track_time | netmd_get_track_time, CLI track-time | Minute/second/tenth BCD at reply offsets 28/29/30 |
 
-## Tranche 2 (next, all documented frames, no new transport needed)
+## Tranche 2 (implemented)
+
+Rename (netmd_set_track_title via CLI rename-track, netmd_set_disc_title via
+rename-disc; kernel disc_title/track_title are now RW), seek-to-time
+(netmd_set_time, CLI goto-time, kernel goto_time), track bitrate/flags
+queries (trackinformation.c), and the disc-header model
+(netmd_parse_disc_info / netmd_serialize_disc_info plus group
+create/delete/rename/put/move on the model; device-level via
+netmd_get_disc_info/netmd_write_disc_info and CLI disc-info/group-*).
+All verified on the blank disc (title and group write/read round-trips);
+track-title writing itself needs a disc with tracks to verify end to end.
+Kernel tranche-1 mirrors (ff/rew/cache-toc/sync-toc tokens, delete_track,
+move_track, playmode, capacity, track_time) are also implemented; kernel
+hardware re-verification of the mirror additions is pending a sudo window.
+
+(Original tranche-2 plan follows for reference.)
 
 | Reference function | Planned API | Notes |
 |---|---|---|
@@ -47,9 +62,8 @@ Titles: get_disc_title (netmd_request_title), get_track_title, track count
 
 ## Kernel sysfs mirror gaps
 
-The sysfs module mirrors play/pause/stop/next/prev/restart/goto/status/
-position/current_track/disc_title/track_count. Not yet mirrored:
-fast-forward/rewind (trivial control tokens), delete-track, playmode,
-move-track, track-time, capacity, cache/sync TOC, and any title writing.
-The raw module (/dev/netmd-raw ioctls) already exposes every operation
-above at the transport level.
+Closed by the mirror tranches: ff/rew/cache-toc/sync-toc control tokens,
+delete_track, move_track, playmode, capacity, track_time, disc_title and
+track_title read/write, and goto_time. Remaining kernel-side gap: the
+group operations (disc-header model) exist only in userspace; the raw
+module already exposes every operation at the transport level.
