@@ -1,0 +1,4 @@
+# Sony MZ-NF610 NetMD (and related devices)
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="00c9", MODE="0666", GROUP="plugdev"
+KERNEL=="netmd-raw*", MODE="0666", GROUP="plugdev"
+KERNEL=="netmd[0-9]*", MODE="0666", GROUP="plugdev"
