@@ -1,6 +1,6 @@
 # Sony MZ-NF610 NetMD Linux driver suite
 
-Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder.
+Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder. The graphical interface is [Discotek](https://github.com/sagaciouszu/discotek).
 
 ## Architecture
 
