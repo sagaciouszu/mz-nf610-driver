@@ -8,5 +8,5 @@ modules.order
 *.a
 *.so
 *.so.*
-netmd-ctl
+/userspace/netmd-ctl/netmd-ctl
 .cache/

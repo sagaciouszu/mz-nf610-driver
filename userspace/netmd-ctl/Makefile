@@ -1,0 +1,19 @@
+CC ?= cc
+CFLAGS ?= -O2 -Wall -Wextra -Werror
+CORE := ../libnetmd-core
+
+all: netmd-ctl
+
+netmd-ctl: netmd_ctl.c $(CORE)/netmd_core.h $(CORE)/netmd_frames.h $(CORE)/libnetmd-core.a
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags libusb-1.0) -I$(CORE) -o $@ $< $(CORE)/libnetmd-core.a $(shell pkg-config --libs libusb-1.0)
+
+clean:
+	rm -f netmd-ctl
+
+install: netmd-ctl
+	install -D -m 0755 netmd-ctl $(DESTDIR)/usr/bin/netmd-ctl
+
+uninstall:
+	rm -f $(DESTDIR)/usr/bin/netmd-ctl
+
+.PHONY: all clean install uninstall
