@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: GPL-2.0
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+
+#include <linux/module.h>
+#include <linux/kernel.h>
+#include <linux/usb.h>
+#include <linux/miscdevice.h>
+#include <linux/mutex.h>
+#include <linux/kref.h>
+#include <linux/idr.h>
+#include <linux/slab.h>
+#include <linux/string.h>
+
+#define NETMD_POLL_TRIES	30
+#define NETMD_POLL_TIMEOUT	100
+#define NETMD_CTRL_TIMEOUT	1000
+#define NETMD_RSP_MAX		256
+#define NETMD_INST_MAX		32
+
+/* NetMD frames, from the reference transport in linux-minidisc libnetmd */
+static const u8 netmd_frame_play[] = {
+	0x00, 0x18, 0xc3, 0xff, 0x75, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_pause[] = {
+	0x00, 0x18, 0xc3, 0xff, 0x7d, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_stop[] = {
+	0x00, 0x18, 0xc5, 0xff, 0x00, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_next[] = {
+	0x00, 0x18, 0x50, 0xff, 0x10, 0x00, 0x00, 0x00, 0x00, 0x80, 0x01 };
+static const u8 netmd_frame_prev[] = {
+	0x00, 0x18, 0x50, 0xff, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 };
+static const u8 netmd_frame_restart[] = {
+	0x00, 0x18, 0x50, 0xff, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
+static const u8 netmd_frame_status[] = {
+	0x00, 0x18, 0x09, 0x80, 0x01, 0x04, 0x30, 0x88, 0x02, 0x00,
+	0x30, 0x88, 0x05, 0x00, 0x30, 0x00, 0x03, 0x00, 0x30, 0x00,
+	0x02, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_disc_title[] = {
+	0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x01, 0x00, 0x00, 0x30,
+	0x00, 0x0a, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+struct netmd_sysfs_dev {
+	struct kref kref;
+	struct usb_device *udev;
+	struct usb_interface *intf;
+	struct mutex lock;
+	struct miscdevice misc;
+	struct device *cldev;
+	char name[16];
+	int id;
+	bool disconnected;
+	char last_control[64];
+};
+
+static DEFINE_MUTEX(netmd_state_mutex);
+static struct netmd_sysfs_dev *netmd_first_dev;
+
+static void netmd_sysfs_destroy(struct kref *kref);
+static int netmd_sysfs_open(struct inode *inode, struct file *file);
+
+static struct ida netmd_ida;
+static struct class *netmd_class;
+
+/* Poll the device status endpoint. Returns the announced reply length,
+ * 0 when the device has nothing to say yet, negative on USB error. */
+static int netmd_poll(struct usb_device *udev, u8 *pollbuf, int tries)
+{
+	int ret, i;
+
+	for (i = 0; i < tries; i++) {
+		ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0), 0x01,
+				      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_INTERFACE,
+				      0, 0, pollbuf, 4, NETMD_POLL_TIMEOUT);
+		if (ret < 0)
+			return ret;
+		if (ret != 4)
+			return -EIO;
+		if (pollbuf[0] != 0)
+			return pollbuf[2];
+	}
+	return 0;
+}
+
+static int netmd_send(struct usb_device *udev, const u8 *cmd, size_t len)
+{
+	u8 pollbuf[4];
+	int ret;
+
+	ret = netmd_poll(udev, pollbuf, 1);
+	if (ret != 0)
+		return (ret < 0) ? ret : -EBUSY;
+
+	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0), 0x80,
+			      USB_TYPE_VENDOR | USB_RECIP_INTERFACE,
+			      0, 0, (void *)cmd, len, NETMD_CTRL_TIMEOUT);
+	return ret < 0 ? ret : 0;
+}
+
+static int netmd_recv_msg(struct usb_device *udev, u8 *rsp, size_t rsp_max)
+{
+	u8 pollbuf[4];
+	int len, ret;
+
+	len = netmd_poll(udev, pollbuf, NETMD_POLL_TRIES);
+	if (len <= 0)
+		return (len < 0) ? len : -ETIMEDOUT;
+	if (len > rsp_max)
+		len = rsp_max;
+
+	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0), pollbuf[1],
+			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_INTERFACE,
+			      0, 0, rsp, len, NETMD_CTRL_TIMEOUT);
+	if (ret < 0)
+		return ret;
+	return ret;
+}
+
+/* Send one frame and collect the final reply. Returns the reply length,
+ * negative on error. An interim 0x0f reply means the device accepted the
+ * command but is still working; keep waiting for the 0x0c final reply. */
+static int netmd_exch(struct netmd_sysfs_dev *dev, const u8 *cmd, size_t cmd_len,
+		      u8 *rsp, size_t rsp_max)
+{
+	int ret, tries;
+
+	mutex_lock(&dev->lock);
+	if (dev->disconnected) {
+		mutex_unlock(&dev->lock);
+		return -ENODEV;
+	}
+	ret = netmd_send(dev->udev, cmd, cmd_len);
+	if (ret)
+		goto out;
+	ret = netmd_recv_msg(dev->udev, rsp, rsp_max);
+	for (tries = 0; ret > 0 && rsp[0] == 0x0f && tries < 5; tries++)
+		ret = netmd_recv_msg(dev->udev, rsp, rsp_max);
+	if (ret > 0 && rsp[0] != 0x0c)
+		ret = -EIO;
+out:
+	mutex_unlock(&dev->lock);
+	return ret;
+}
+
+static int netmd_build_goto(unsigned int track, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x50, 0xff, 0x01, 0x00,
+				   0x00, 0x00, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[10] = (u8)track;
+	return sizeof(base) + 1;
+}
+
+static u8 netmd_bcd(u8 v)
+{
+	return (u8)((v >> 4) * 10 + (v & 0x0f));
+}
+
+static const char *netmd_status_name(u16 w)
+{
+	switch (w) {
+	case 0xc375: return "playing";
+	case 0xc37d: return "paused";
+	case 0xc5ff: return "stopped";
+	case 0xc275: return "recording";
+	case 0xc27d: return "recording-paused";
+	case 0xc33f: return "fast-forwarding";
+	case 0xc34f: return "rewinding";
+	default: return "unknown";
+	}
+}
+
+/* Track count comes from the disc header token: "0-23;" means 23 tracks,
+ * "0;" means none; fall back to counting "//" separated track names. */
+static int netmd_parse_track_count(const char *title)
+{
+	const char *semi = strchr(title, ';');
+	unsigned int n;
+
+	if (semi && semi[1] == '-') {
+		if (kstrtouint(semi + 2, 10, &n) == 0)
+			return (int)n;
+	}
+	if (semi && semi > title && title[0] == '0') {
+		int count = -1;
+		const char *p = title;
+
+		while ((p = strstr(p, "//")) != NULL) {
+			count++;
+			p += 2;
+		}
+		return count;
+	}
+	return -EINVAL;
+}
+
+static ssize_t control_show(struct device *d, struct device_attribute *attr,
+			    char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+
+	return sysfs_emit(buf, "%s", dev->last_control);
+}
+
+static ssize_t control_store(struct device *d, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	const u8 *frame = NULL;
+	u8 framebuf[16];
+	size_t frame_len = 0;
+	char token[32];
+	char note[48];
+	size_t n = min(count, sizeof(token) - 1);
+	u8 rsp[NETMD_RSP_MAX];
+	unsigned int track;
+	int ret;
+
+	memcpy(token, buf, n);
+	token[n] = '\0';
+	strim(token);
+
+	if (sysfs_streq(token, "play")) {
+		frame = netmd_frame_play;
+		frame_len = sizeof(netmd_frame_play);
+	} else if (sysfs_streq(token, "pause")) {
+		frame = netmd_frame_pause;
+		frame_len = sizeof(netmd_frame_pause);
+	} else if (sysfs_streq(token, "stop")) {
+		frame = netmd_frame_stop;
+		frame_len = sizeof(netmd_frame_stop);
+	} else if (sysfs_streq(token, "next")) {
+		frame = netmd_frame_next;
+		frame_len = sizeof(netmd_frame_next);
+	} else if (sysfs_streq(token, "prev")) {
+		frame = netmd_frame_prev;
+		frame_len = sizeof(netmd_frame_prev);
+	} else if (sysfs_streq(token, "restart")) {
+		frame = netmd_frame_restart;
+		frame_len = sizeof(netmd_frame_restart);
+	} else if (kstrtouint(token, 10, &track) == 0 && track <= 255) {
+		frame_len = netmd_build_goto(track, framebuf);
+		frame = framebuf;
+	} else {
+		return -EINVAL;
+	}
+
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	if (ret < 0)
+		scnprintf(note, sizeof(note), "error %s\n", token);
+	else
+		scnprintf(note, sizeof(note), "ok %s\n", token);
+
+	mutex_lock(&dev->lock);
+	strscpy(dev->last_control, note, sizeof(dev->last_control));
+	mutex_unlock(&dev->lock);
+
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t status_show(struct device *d, struct device_attribute *attr,
+			   char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	u16 word;
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 41)
+		return -EIO;
+	word = (rsp[27] << 8) | rsp[28];
+	return sysfs_emit(buf, "%s\n", netmd_status_name(word));
+}
+
+static ssize_t position_show(struct device *d, struct device_attribute *attr,
+			     char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 41)
+		return -EIO;
+	return sysfs_emit(buf, "%d:%02d:%02d\n", netmd_bcd(rsp[37]),
+			  netmd_bcd(rsp[38]), netmd_bcd(rsp[39]));
+}
+
+static ssize_t current_track_show(struct device *d, struct device_attribute *attr,
+				  char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 41)
+		return -EIO;
+	return sysfs_emit(buf, "%d\n", netmd_bcd(rsp[35]));
+}
+
+static ssize_t current_track_store(struct device *d, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[16], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int track;
+	int ret;
+
+	if (kstrtouint(buf, 10, &track) || track > 255)
+		return -EINVAL;
+	frame_len = netmd_build_goto(track, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t disc_title_show(struct device *d, struct device_attribute *attr,
+			       char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_disc_title, sizeof(netmd_frame_disc_title),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret <= 25)
+		return -EIO;
+	/* title text runs from offset 25 to the end of the reply */
+	return sysfs_emit(buf, "%.*s\n", ret - 25, (char *)rsp + 25);
+}
+
+static ssize_t track_count_show(struct device *d, struct device_attribute *attr,
+				char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	char title[192];
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_disc_title, sizeof(netmd_frame_disc_title),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret <= 25)
+		return -EIO;
+	memcpy(title, rsp + 25, min(ret - 25, (int)sizeof(title) - 1));
+	title[min(ret - 25, (int)sizeof(title) - 1)] = '\0';
+	ret = netmd_parse_track_count(title);
+	if (ret < 0)
+		return ret;
+	return sysfs_emit(buf, "%d\n", ret);
+}
+
+static DEVICE_ATTR_RW(control);
+static DEVICE_ATTR_RO(status);
+static DEVICE_ATTR_RO(position);
+static DEVICE_ATTR_RW(current_track);
+static DEVICE_ATTR_RO(disc_title);
+static DEVICE_ATTR_RO(track_count);
+
+static struct attribute *netmd_attrs[] = {
+	&dev_attr_control.attr,
+	&dev_attr_status.attr,
+	&dev_attr_position.attr,
+	&dev_attr_current_track.attr,
+	&dev_attr_disc_title.attr,
+	&dev_attr_track_count.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(netmd);
+
+static void netmd_sysfs_destroy(struct kref *kref)
+{
+	struct netmd_sysfs_dev *dev = container_of(kref, struct netmd_sysfs_dev, kref);
+
+	usb_put_dev(dev->udev);
+	mutex_destroy(&dev->lock);
+	kfree(dev);
+}
+
+static int netmd_sysfs_open(struct inode *inode, struct file *file)
+{
+	struct netmd_sysfs_dev *dev;
+
+	mutex_lock(&netmd_state_mutex);
+	dev = netmd_first_dev;
+	if (!dev || dev->disconnected) {
+		mutex_unlock(&netmd_state_mutex);
+		return -ENODEV;
+	}
+	kref_get(&dev->kref);
+	mutex_unlock(&netmd_state_mutex);
+	file->private_data = dev;
+	return 0;
+}
+
+static int netmd_sysfs_release(struct inode *inode, struct file *file)
+{
+	struct netmd_sysfs_dev *dev = file->private_data;
+
+	if (dev)
+		kref_put(&dev->kref, netmd_sysfs_destroy);
+	return 0;
+}
+
+static const struct file_operations netmd_sysfs_fops = {
+	.owner = THIS_MODULE,
+	.open = netmd_sysfs_open,
+	.release = netmd_sysfs_release,
+	.llseek = noop_llseek,
+};
+
+static int netmd_sysfs_probe(struct usb_interface *intf,
+			     const struct usb_device_id *id)
+{
+	struct usb_device *udev = interface_to_usbdev(intf);
+	struct netmd_sysfs_dev *dev;
+	int ret;
+
+	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
+	if (!dev)
+		return -ENOMEM;
+
+	kref_init(&dev->kref);
+	mutex_init(&dev->lock);
+	dev->udev = usb_get_dev(udev);
+	dev->intf = intf;
+	scnprintf(dev->last_control, sizeof(dev->last_control), "none\n");
+
+	dev->id = ida_alloc_range(&netmd_ida, 0, NETMD_INST_MAX - 1, GFP_KERNEL);
+	if (dev->id < 0) {
+		ret = dev->id;
+		goto err_free;
+	}
+	scnprintf(dev->name, sizeof(dev->name), "netmd%d", dev->id);
+
+	dev->misc.minor = MISC_DYNAMIC_MINOR;
+	dev->misc.name = dev->name;
+	dev->misc.fops = &netmd_sysfs_fops;
+	ret = misc_register(&dev->misc);
+	if (ret)
+		goto err_ida;
+
+	dev->cldev = device_create_with_groups(netmd_class, &intf->dev,
+					       MKDEV(0, 0), dev, netmd_groups,
+					       "%s", dev->name);
+	if (IS_ERR(dev->cldev)) {
+		ret = PTR_ERR(dev->cldev);
+		dev->cldev = NULL;
+		goto err_misc;
+	}
+
+	mutex_lock(&netmd_state_mutex);
+	if (!netmd_first_dev)
+		netmd_first_dev = dev;
+	mutex_unlock(&netmd_state_mutex);
+
+	usb_set_intfdata(intf, dev);
+	dev_info(&intf->dev, "NetMD recorder attached as /sys/class/netmd/%s\n",
+		 dev->name);
+	return 0;
+
+err_misc:
+	misc_deregister(&dev->misc);
+err_ida:
+	ida_free(&netmd_ida, dev->id);
+err_free:
+	usb_put_dev(dev->udev);
+	mutex_destroy(&dev->lock);
+	kfree(dev);
+	return ret;
+}
+
+static void netmd_sysfs_disconnect(struct usb_interface *intf)
+{
+	struct netmd_sysfs_dev *dev = usb_get_intfdata(intf);
+
+	usb_set_intfdata(intf, NULL);
+
+	if (dev->cldev) {
+		device_unregister(dev->cldev);
+		dev->cldev = NULL;
+	}
+
+	mutex_lock(&dev->lock);
+	dev->disconnected = true;
+	mutex_unlock(&dev->lock);
+
+	mutex_lock(&netmd_state_mutex);
+	if (netmd_first_dev == dev)
+		netmd_first_dev = NULL;
+	mutex_unlock(&netmd_state_mutex);
+
+	misc_deregister(&dev->misc);
+	ida_free(&netmd_ida, dev->id);
+	kref_put(&dev->kref, netmd_sysfs_destroy);
+}
+
+static const struct usb_device_id netmd_sysfs_id_table[] = {
+	{ USB_DEVICE(0x054c, 0x00c9) },
+	{ }
+};
+MODULE_DEVICE_TABLE(usb, netmd_sysfs_id_table);
+
+static struct usb_driver netmd_sysfs_driver = {
+	.name = "netmd-sysfs",
+	.probe = netmd_sysfs_probe,
+	.disconnect = netmd_sysfs_disconnect,
+	.id_table = netmd_sysfs_id_table,
+};
+
+static int __init netmd_sysfs_init(void)
+{
+	int ret;
+
+	netmd_class = class_create("netmd");
+	if (IS_ERR(netmd_class))
+		return PTR_ERR(netmd_class);
+	ida_init(&netmd_ida);
+	ret = usb_register(&netmd_sysfs_driver);
+	if (ret) {
+		ida_destroy(&netmd_ida);
+		class_destroy(netmd_class);
+		return ret;
+	}
+	return 0;
+}
+
+static void __exit netmd_sysfs_exit(void)
+{
+	usb_deregister(&netmd_sysfs_driver);
+	ida_destroy(&netmd_ida);
+	class_destroy(netmd_class);
+}
+
+module_init(netmd_sysfs_init);
+module_exit(netmd_sysfs_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Sony NetMD protocol driver with sysfs controls (MZ-NF610)");
+MODULE_AUTHOR("Storey Redshaw");
