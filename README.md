@@ -22,6 +22,29 @@ make all
 
 The integration script builds everything and runs the unit and audit tests. It also prints the manual hardware steps.
 
+## Hardware installation
+
+Copy the udev rules first. `netmd-ctl` then runs without root.
+
+```bash
+sudo cp udev/99-netmd.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Load one kernel module at a time. Only one driver can claim the interface.
+
+```bash
+sudo insmod kernel/netmd-raw/netmd_raw.ko
+sudo rmmod netmd_raw
+sudo insmod kernel/netmd-sysfs/netmd_sysfs.ko
+cat /sys/class/netmd/netmd0/disc_title
+cat /sys/class/netmd/netmd0/current_track
+echo play | sudo tee /sys/class/netmd/netmd0/control
+echo stop | sudo tee /sys/class/netmd/netmd0/control
+```
+
+Install everything system-wide with `sudo make install`. DKMS configs in `kernel/netmd-raw/dkms.conf` and `kernel/netmd-sysfs/dkms.conf` build the modules for new kernels.
+
 ## Quick start
 
 ```bash
@@ -63,32 +86,22 @@ userspace/netmd-ctl/netmd-ctl record song.wav
 userspace/netmd-ctl/netmd-ctl record song.wav "Song Title"
 ```
 
-Recording accepts 44.1kHz 16-bit PCM WAV (stereo or mono) and pre-encoded ATRAC3 WAV (LP2 and LP4). `wipe` deletes every track and requires `--yes`.
+`wipe` deletes every track and requires `--yes`.
 
 Downloading tracks (`netmd-ctl download`) is implemented per the reference protocol. The MZ-NF610 firmware answers the receive command with NOT_IMPLEMENTED, so downloads do not work on this model. See `docs/missing-functions.md`.
 
-## Hardware installation
+## File formats
 
-Copy the udev rules first. `netmd-ctl` then runs without root.
+`netmd-ctl record` accepts two WAV kinds:
 
-```bash
-sudo cp udev/99-netmd.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
+| Input | Wire format | Disc format |
+|---|---|---|
+| PCM WAV, 44.1kHz, 16-bit, stereo | PCM | SP stereo |
+| PCM WAV, 44.1kHz, 16-bit, mono | PCM | SP mono |
+| ATRAC3 WAV, block size 192 | LP2 | LP2 |
+| ATRAC3 WAV, block size 96 | LP4 | LP4 |
 
-Load one kernel module at a time. Only one driver can claim the interface.
-
-```bash
-sudo insmod kernel/netmd-raw/netmd_raw.ko
-sudo rmmod netmd_raw
-sudo insmod kernel/netmd-sysfs/netmd_sysfs.ko
-cat /sys/class/netmd/netmd0/disc_title
-cat /sys/class/netmd/netmd0/current_track
-echo play | sudo tee /sys/class/netmd/netmd0/control
-echo stop | sudo tee /sys/class/netmd/netmd0/control
-```
-
-Install everything system-wide with `sudo make install`. DKMS configs in `kernel/netmd-raw/dkms.conf` and `kernel/netmd-sysfs/dkms.conf` build the modules for new kernels.
+WAV samples are little-endian. PCM recording byte-swaps each sample internally. ATRAC3 frames pass through unchanged. The WAV parser finds the `data` chunk and rejects anything that is not 44.1kHz. MP3 and FLAC files need conversion first, for example with ffmpeg.
 
 ## Documentation
 
