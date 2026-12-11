@@ -38,10 +38,17 @@ int netmd_record_track(struct netmd_dev_handle *dev, const unsigned char *data,
 		       unsigned int *track_out);
 /* as above but with an explicit wireformat; data must already be in
  * device byte order for non-PCM formats */
+typedef void (*netmd_progress_fn)(size_t done, size_t total, void *user);
+
 int netmd_record_track_fmt(struct netmd_dev_handle *dev, const unsigned char *data,
 			   size_t data_len, int channels_mono, const char *title,
 			   unsigned int *track_out, int wireformat,
 			   unsigned char discformat);
+int netmd_record_track_fmt_cb(struct netmd_dev_handle *dev, const unsigned char *data,
+			      size_t data_len, int channels_mono, const char *title,
+			      unsigned int *track_out, int wireformat,
+			      unsigned char discformat,
+			      netmd_progress_fn progress, void *user);
 
 /* secure request framing: [0x00][18 00 08 00 46 f0 03 01 03][cmd][0xff][data] */
 int netmd_secure_build_request(unsigned char cmd, const unsigned char *data,

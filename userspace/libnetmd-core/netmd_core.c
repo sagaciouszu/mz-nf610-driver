@@ -949,7 +949,8 @@ static int secure_send_track(struct netmd_dev_handle *dev, int wireformat,
 			     struct netmd_packetizer *prep,
 			     const unsigned char *plain_padded,
 			     const unsigned char sessionkey[8],
-			     unsigned int *track_out)
+			     unsigned int *track_out,
+			     netmd_progress_fn progress, void *user)
 {
 	static const unsigned char cmdhdr[] = {0x00, 0x01, 0x00, 0x10, 0x01};
 	unsigned char cmd[sizeof(cmdhdr) + 2 + 1 + 1 + 1 + 4 + 4];
@@ -1029,6 +1030,8 @@ static int secure_send_track(struct netmd_dev_handle *dev, int wireformat,
 			return -1;
 		offset += chunk;
 		first = 0;
+		if (progress)
+			progress(offset, padded, user);
 	}
 
 	ret = secure_recv(dev, 0x28, NETMD_SEC_ACCEPTED, rsp, sizeof(rsp), &off);
@@ -1063,6 +1066,16 @@ int netmd_record_track_fmt(struct netmd_dev_handle *dev, const unsigned char *da
 			   size_t data_len, int channels_mono, const char *title,
 			   unsigned int *track_out, int wireformat,
 			   unsigned char discformat)
+{
+	return netmd_record_track_fmt_cb(dev, data, data_len, channels_mono, title,
+					 track_out, wireformat, discformat, NULL, NULL);
+}
+
+int netmd_record_track_fmt_cb(struct netmd_dev_handle *dev, const unsigned char *data,
+			      size_t data_len, int channels_mono, const char *title,
+			      unsigned int *track_out, int wireformat,
+			      unsigned char discformat,
+			      netmd_progress_fn progress, void *user)
 {
 	unsigned char hostnonce[8], devnonce[8], sessionkey[8];
 	struct netmd_packetizer *prep = NULL;
@@ -1107,7 +1120,8 @@ int netmd_record_track_fmt(struct netmd_dev_handle *dev, const unsigned char *da
 	if (netmd_packetizer_create(&prep, data_len, frame_size, netmd_kek) < 0)
 		goto out;
 	if (secure_send_track(dev, wireformat, discformat,
-			      prep, plain, sessionkey, track_out) < 0)
+			      prep, plain, sessionkey, track_out,
+			      progress, user) < 0)
 		goto out;
 	if (netmd_cache_toc(dev) < 0)
 		goto out;
