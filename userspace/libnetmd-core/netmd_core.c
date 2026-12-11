@@ -364,6 +364,118 @@ int netmd_get_track_title(struct netmd_dev_handle *dev, unsigned track, char *ou
 	return exch_title(dev, cmd, (size_t)netmd_build_track_title_query(track, cmd), out, outsz);
 }
 
+static int exch_simple(struct netmd_dev_handle *dev, const unsigned char *cmd, int len)
+{
+	unsigned char rsp[NETMD_RSP_MAX];
+
+	if (len < 0)
+		return -1;
+	return netmd_exchange(dev, cmd, (size_t)len, rsp, sizeof(rsp)) < 0 ? -1 : 0;
+}
+
+static int playback_code(struct netmd_dev_handle *dev, unsigned char code)
+{
+	unsigned char cmd[8];
+	int n = netmd_build_playback(code, cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_fast_forward(struct netmd_dev_handle *dev)
+{
+	return playback_code(dev, NETMD_PLAY_FFWD);
+}
+
+int netmd_rewind(struct netmd_dev_handle *dev)
+{
+	return playback_code(dev, NETMD_PLAY_REWIND);
+}
+
+int netmd_set_playmode(struct netmd_dev_handle *dev, unsigned mode)
+{
+	unsigned char cmd[13];
+	int n = netmd_build_set_playmode(mode, cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_move_track(struct netmd_dev_handle *dev, unsigned start, unsigned finish)
+{
+	unsigned char cmd[16];
+	int n = netmd_build_move_track(start, finish, cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_delete_track(struct netmd_dev_handle *dev, unsigned track)
+{
+	unsigned char cmd[11];
+	int n = netmd_build_delete_track(track, cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_wipe_disc(struct netmd_dev_handle *dev)
+{
+	char title[256];
+	int count = 0;
+
+	if (!dev)
+		return -1;
+	while (count < 999) {
+		if (netmd_get_track_title(dev, 1, title, sizeof(title)) < 0)
+			break;
+		if (netmd_delete_track(dev, 1) < 0)
+			return -1;
+		count++;
+	}
+	return count;
+}
+
+int netmd_cache_toc(struct netmd_dev_handle *dev)
+{
+	unsigned char cmd[8];
+	int n = netmd_build_cache_toc(cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_sync_toc(struct netmd_dev_handle *dev)
+{
+	unsigned char cmd[8];
+	int n = netmd_build_sync_toc(cmd);
+
+	return exch_simple(dev, cmd, n);
+}
+
+int netmd_get_disc_capacity(struct netmd_dev_handle *dev, struct netmd_disc_capacity *cap)
+{
+	unsigned char cmd[17], rsp[NETMD_RSP_MAX];
+	int n = netmd_build_disc_capacity_query(cmd);
+	int ret;
+
+	if (n < 0)
+		return -1;
+	ret = netmd_exchange(dev, cmd, (size_t)n, rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	return netmd_parse_disc_capacity(rsp, ret, cap);
+}
+
+int netmd_get_track_time(struct netmd_dev_handle *dev, unsigned track, struct netmd_track_time *tt)
+{
+	unsigned char cmd[19], rsp[NETMD_RSP_MAX];
+	int n = netmd_build_track_time_query(track, cmd);
+	int ret;
+
+	if (n < 0)
+		return -1;
+	ret = netmd_exchange(dev, cmd, (size_t)n, rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	return netmd_parse_track_time(rsp, ret, tt);
+}
+
 int netmd_get_track_count(struct netmd_dev_handle *dev)
 {
 	char title[256];

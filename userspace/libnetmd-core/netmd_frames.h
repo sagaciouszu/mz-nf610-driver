@@ -15,6 +15,25 @@ enum {
 	NETMD_TRACK_RESTART = 3,
 };
 
+struct netmd_time {
+	unsigned int hour;
+	unsigned int minute;
+	unsigned int second;
+	unsigned int frame;
+};
+
+struct netmd_disc_capacity {
+	struct netmd_time recorded;
+	struct netmd_time total;
+	struct netmd_time available;
+};
+
+struct netmd_track_time {
+	unsigned int minute;
+	unsigned int second;
+	unsigned int tenth;
+};
+
 struct netmd_status {
 	unsigned int operating_status;
 	unsigned int track;
@@ -32,11 +51,20 @@ int netmd_build_goto(unsigned track, unsigned char *out);
 int netmd_build_status_query(unsigned char *out);
 int netmd_build_disc_title_query(unsigned char *out);
 int netmd_build_track_title_query(unsigned track, unsigned char *out);
+int netmd_build_delete_track(unsigned track, unsigned char *out);
+int netmd_build_set_playmode(unsigned mode, unsigned char *out);
+int netmd_build_move_track(unsigned start, unsigned finish, unsigned char *out);
+int netmd_build_disc_capacity_query(unsigned char *out);
+int netmd_build_track_time_query(unsigned track, unsigned char *out);
+int netmd_build_cache_toc(unsigned char *out);
+int netmd_build_sync_toc(unsigned char *out);
 
 /* parsers: 0 on success, negative on error */
 int netmd_parse_status(const unsigned char *rsp, int rsp_len, struct netmd_status *st);
 int netmd_parse_title(const unsigned char *rsp, int rsp_len, char *out, size_t outsz);
 int netmd_parse_track_count(const char *disc_title);
+int netmd_parse_disc_capacity(const unsigned char *rsp, int rsp_len, struct netmd_disc_capacity *cap);
+int netmd_parse_track_time(const unsigned char *rsp, int rsp_len, struct netmd_track_time *tt);
 
 const char *netmd_status_name(unsigned int operating_status);
 

@@ -22,6 +22,14 @@ static void usage(FILE *out, const char *prog)
 		"  disc-title           print the disc title\n"
 		"  track-title <track>  print a track title\n"
 		"  track-count          print the track count\n"
+		"  ff | rew           fast-forward / rewind\n"
+		"  playmode <mode>    set play mode\n"
+		"  move-track <a> <b> move a track\n"
+		"  delete-track <n>   delete one track\n"
+		"  wipe --yes         delete every track on the disc\n"
+		"  capacity           print recorded/total/available times\n"
+		"  track-time <n>     print a track length\n"
+		"  cache-toc | sync-toc  TOC cache / sync\n"
 		"  send-raw <hex bytes> send one frame, print the reply in hex\n",
 		prog);
 }
@@ -172,6 +180,8 @@ static int is_device_command(const char *cmd)
 	static const char *const cmds[] = {
 		"status", "play", "pause", "stop", "next", "prev", "restart",
 		"goto", "disc-title", "track-title", "track-count", "send-raw",
+		"ff", "rew", "playmode", "capacity", "track-time", "move-track",
+		"delete-track", "wipe", "cache-toc", "sync-toc",
 	};
 	size_t i;
 
@@ -280,6 +290,91 @@ int main(int argc, char **argv)
 		} else {
 			printf("%d\n", ret);
 			ret = 0;
+		}
+	} else if (strcmp(cmd, "ff") == 0) {
+		ret = netmd_fast_forward(dev) ? 1 : 0;
+	} else if (strcmp(cmd, "rew") == 0) {
+		ret = netmd_rewind(dev) ? 1 : 0;
+	} else if (strcmp(cmd, "cache-toc") == 0) {
+		ret = netmd_cache_toc(dev) ? 1 : 0;
+	} else if (strcmp(cmd, "sync-toc") == 0) {
+		ret = netmd_sync_toc(dev) ? 1 : 0;
+	} else if (strcmp(cmd, "playmode") == 0) {
+		unsigned mode;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &mode)) {
+			fprintf(stderr, "netmd-ctl: playmode needs a mode number\n");
+			ret = 1;
+		} else {
+			ret = netmd_set_playmode(dev, mode) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "move-track") == 0) {
+		unsigned from, to;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &from) ||
+		    parse_track_arg(argv[3], 65535, &to)) {
+			fprintf(stderr, "netmd-ctl: move-track needs two track numbers\n");
+			ret = 1;
+		} else {
+			ret = netmd_move_track(dev, from, to) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "delete-track") == 0) {
+		unsigned track;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: delete-track needs a track number\n");
+			ret = 1;
+		} else {
+			ret = netmd_delete_track(dev, track) ? 1 : 0;
+		}
+	} else if (strcmp(cmd, "wipe") == 0) {
+		if (argc < 3 || strcmp(argv[2], "--yes") != 0) {
+			fprintf(stderr, "netmd-ctl: wipe deletes every track on the disc;\n"
+					"netmd-ctl: re-run as: wipe --yes\n");
+			ret = 1;
+		} else {
+			int n = netmd_wipe_disc(dev);
+
+			if (n < 0) {
+				fprintf(stderr, "netmd-ctl: wipe failed\n");
+				ret = 1;
+			} else {
+				printf("deleted %d tracks\n", n);
+				ret = 0;
+			}
+		}
+	} else if (strcmp(cmd, "capacity") == 0) {
+		struct netmd_disc_capacity cap;
+
+		ret = netmd_get_disc_capacity(dev, &cap);
+		if (ret < 0) {
+			fprintf(stderr, "netmd-ctl: capacity query failed\n");
+			ret = 1;
+		} else {
+			printf("recorded: %u:%02u:%02u.%02u\n", cap.recorded.hour,
+			       cap.recorded.minute, cap.recorded.second, cap.recorded.frame);
+			printf("total: %u:%02u:%02u.%02u\n", cap.total.hour,
+			       cap.total.minute, cap.total.second, cap.total.frame);
+			printf("available: %u:%02u:%02u.%02u\n", cap.available.hour,
+			       cap.available.minute, cap.available.second, cap.available.frame);
+			ret = 0;
+		}
+	} else if (strcmp(cmd, "track-time") == 0) {
+		struct netmd_track_time tt;
+		unsigned track;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: track-time needs a track number\n");
+			ret = 1;
+		} else {
+			ret = netmd_get_track_time(dev, track, &tt);
+			if (ret < 0) {
+				fprintf(stderr, "netmd-ctl: track time query failed\n");
+				ret = 1;
+			} else {
+				printf("%u:%02u.%01u\n", tt.minute, tt.second, tt.tenth);
+				ret = 0;
+			}
 		}
 	} else if (strcmp(cmd, "send-raw") == 0) {
 		if (argc < 3) {

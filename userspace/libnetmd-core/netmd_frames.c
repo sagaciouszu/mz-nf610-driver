@@ -22,6 +22,24 @@ static const unsigned char frame_track_title_query[] = {
 	0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x02, 0x00, 0x00, 0x30,
 	0x00, 0x0a, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
+static const unsigned char frame_delete_track_base[] = {
+	0x00, 0x18, 0x40, 0xff, 0x01, 0x00, 0x20, 0x10, 0x01, 0x00, 0x00 };
+static const unsigned char frame_playmode_base[] = {
+	0x00, 0x18, 0xd1, 0xff, 0x01, 0x00, 0x00, 0x00, 0x88, 0x08, 0x00, 0x00, 0x00 };
+static const unsigned char frame_move_track_base[] = {
+	0x00, 0x18, 0x43, 0xff, 0x00, 0x00, 0x20, 0x10, 0x01, 0x00, 0x00,
+	0x20, 0x10, 0x01, 0x00, 0x00 };
+static const unsigned char frame_cache_toc[] = {
+	0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x03, 0x00 };
+static const unsigned char frame_sync_toc[] = {
+	0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x00, 0x00 };
+static const unsigned char frame_disc_capacity_query[] = {
+	0x00, 0x18, 0x06, 0x02, 0x10, 0x10, 0x00, 0x30, 0x80, 0x03,
+	0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+static const unsigned char frame_track_time_query[] = {
+	0x00, 0x18, 0x06, 0x02, 0x20, 0x10, 0x01, 0x00, 0x00, 0x30,
+	0x00, 0x01, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
 static int change_track_code(int dir, unsigned char *hi, unsigned char *lo)
 {
 	switch (dir) {
@@ -84,6 +102,58 @@ int netmd_build_track_title_query(unsigned track, unsigned char *out)
 	out[7] = (unsigned char)(track >> 8);
 	out[8] = (unsigned char)(track & 0xff);
 	return (int)sizeof(frame_track_title_query);
+}
+
+int netmd_build_delete_track(unsigned track, unsigned char *out)
+{
+	memcpy(out, frame_delete_track_base, sizeof(frame_delete_track_base));
+	out[9] = (unsigned char)(track >> 8);
+	out[10] = (unsigned char)(track & 0xff);
+	return (int)sizeof(frame_delete_track_base);
+}
+
+int netmd_build_set_playmode(unsigned mode, unsigned char *out)
+{
+	memcpy(out, frame_playmode_base, sizeof(frame_playmode_base));
+	out[10] = (unsigned char)(mode >> 8);
+	out[11] = (unsigned char)(mode & 0xff);
+	return (int)sizeof(frame_playmode_base);
+}
+
+int netmd_build_move_track(unsigned start, unsigned finish, unsigned char *out)
+{
+	memcpy(out, frame_move_track_base, sizeof(frame_move_track_base));
+	out[9] = (unsigned char)(start >> 8);
+	out[10] = (unsigned char)(start & 0xff);
+	out[14] = (unsigned char)(finish >> 8);
+	out[15] = (unsigned char)(finish & 0xff);
+	return (int)sizeof(frame_move_track_base);
+}
+
+int netmd_build_disc_capacity_query(unsigned char *out)
+{
+	memcpy(out, frame_disc_capacity_query, sizeof(frame_disc_capacity_query));
+	return (int)sizeof(frame_disc_capacity_query);
+}
+
+int netmd_build_track_time_query(unsigned track, unsigned char *out)
+{
+	memcpy(out, frame_track_time_query, sizeof(frame_track_time_query));
+	out[7] = (unsigned char)(track >> 8);
+	out[8] = (unsigned char)(track & 0xff);
+	return (int)sizeof(frame_track_time_query);
+}
+
+int netmd_build_cache_toc(unsigned char *out)
+{
+	memcpy(out, frame_cache_toc, sizeof(frame_cache_toc));
+	return (int)sizeof(frame_cache_toc);
+}
+
+int netmd_build_sync_toc(unsigned char *out)
+{
+	memcpy(out, frame_sync_toc, sizeof(frame_sync_toc));
+	return (int)sizeof(frame_sync_toc);
 }
 
 static unsigned int bcd(unsigned char v)
@@ -171,6 +241,34 @@ int netmd_parse_track_count(const char *disc_title)
 		return count;
 	}
 	return -1;
+}
+
+static void parse_time_at(const unsigned char *src, struct netmd_time *t)
+{
+	t->hour = bcd(src[0]) * 100 + bcd(src[1]);
+	t->minute = bcd(src[2]);
+	t->second = bcd(src[3]);
+	t->frame = bcd(src[4]);
+}
+
+int netmd_parse_disc_capacity(const unsigned char *rsp, int rsp_len, struct netmd_disc_capacity *cap)
+{
+	if (rsp_len < 46 || !cap)
+		return -1;
+	parse_time_at(rsp + 27, &cap->recorded);
+	parse_time_at(rsp + 34, &cap->total);
+	parse_time_at(rsp + 41, &cap->available);
+	return 0;
+}
+
+int netmd_parse_track_time(const unsigned char *rsp, int rsp_len, struct netmd_track_time *tt)
+{
+	if (rsp_len < 31 || !tt)
+		return -1;
+	tt->minute = bcd(rsp[28]);
+	tt->second = bcd(rsp[29]);
+	tt->tenth = bcd(rsp[30]);
+	return 0;
 }
 
 const char *netmd_status_name(unsigned int operating_status)

@@ -52,4 +52,17 @@ int netmd_get_disc_title(struct netmd_dev_handle *dev, char *out, size_t outsz);
 int netmd_get_track_title(struct netmd_dev_handle *dev, unsigned track, char *out, size_t outsz);
 int netmd_get_track_count(struct netmd_dev_handle *dev);
 
+int netmd_fast_forward(struct netmd_dev_handle *dev);
+int netmd_rewind(struct netmd_dev_handle *dev);
+int netmd_set_playmode(struct netmd_dev_handle *dev, unsigned mode);
+int netmd_move_track(struct netmd_dev_handle *dev, unsigned start, unsigned finish);
+int netmd_delete_track(struct netmd_dev_handle *dev, unsigned track);
+/* delete every track by repeatedly deleting track 1; returns the number
+ * of tracks deleted, negative on error */
+int netmd_wipe_disc(struct netmd_dev_handle *dev);
+int netmd_cache_toc(struct netmd_dev_handle *dev);
+int netmd_sync_toc(struct netmd_dev_handle *dev);
+int netmd_get_disc_capacity(struct netmd_dev_handle *dev, struct netmd_disc_capacity *cap);
+int netmd_get_track_time(struct netmd_dev_handle *dev, unsigned track, struct netmd_track_time *tt);
+
 #endif

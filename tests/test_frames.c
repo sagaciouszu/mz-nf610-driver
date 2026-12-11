@@ -120,6 +120,71 @@ int main(void)
 	assert(netmd_parse_track_count("") < 0);
 	assert(netmd_parse_track_count("garbage") < 0);
 
+	/* delete track: word at offset 9 */
+	n = netmd_build_delete_track(0x0102, buf);
+	expect_frame("delete-track", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x40, 0xff, 0x01, 0x00, 0x20, 0x10, 0x01, 0x01, 0x02 }, 11);
+
+	/* set playmode: word at offset 10 */
+	n = netmd_build_set_playmode(0x0304, buf);
+	expect_frame("playmode", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0xd1, 0xff, 0x01, 0x00, 0x00, 0x00, 0x88, 0x08, 0x03, 0x04, 0x00 }, 13);
+
+	/* move track: words at offsets 9 and 14 */
+	n = netmd_build_move_track(0x0102, 0x0304, buf);
+	expect_frame("move-track", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x43, 0xff, 0x00, 0x00, 0x20, 0x10, 0x01, 0x01, 0x02,
+		0x20, 0x10, 0x01, 0x03, 0x04 }, 16);
+
+	/* TOC cache / sync differ only at offset 6 */
+	n = netmd_build_cache_toc(buf);
+	expect_frame("cache-toc", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x03, 0x00 }, 8);
+	n = netmd_build_sync_toc(buf);
+	expect_frame("sync-toc", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x00, 0x00 }, 8);
+
+	/* disc capacity query, 17 bytes verbatim */
+	n = netmd_build_disc_capacity_query(buf);
+	expect_frame("capacity", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x06, 0x02, 0x10, 0x10, 0x00, 0x30, 0x80, 0x03,
+		0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 }, 17);
+
+	/* track time query, word at offset 7 */
+	n = netmd_build_track_time_query(0x0102, buf);
+	expect_frame("track-time", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x06, 0x02, 0x20, 0x10, 0x01, 0x01, 0x02, 0x30,
+		0x00, 0x01, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 }, 19);
+
+	/* parse disc capacity: times at 27, 34, 41 (hour two-byte BCD) */
+	{
+		struct netmd_disc_capacity cap;
+		unsigned char rsp[64];
+		memset(rsp, 0, sizeof(rsp));
+		rsp[27] = 0x01; rsp[28] = 0x02; rsp[29] = 0x03; rsp[30] = 0x04; rsp[31] = 0x05;
+		rsp[34] = 0x00; rsp[35] = 0x74; rsp[36] = 0x05; rsp[37] = 0x06; rsp[38] = 0x07;
+		rsp[41] = 0x00; rsp[42] = 0x00; rsp[43] = 0x59; rsp[44] = 0x08; rsp[45] = 0x09;
+		assert(netmd_parse_disc_capacity(rsp, sizeof(rsp), &cap) == 0);
+		assert(cap.recorded.hour == 102 && cap.recorded.minute == 3 &&
+		       cap.recorded.second == 4 && cap.recorded.frame == 5);
+		assert(cap.total.hour == 74 && cap.total.minute == 5 &&
+		       cap.total.second == 6 && cap.total.frame == 7);
+		assert(cap.available.hour == 0 && cap.available.minute == 59 &&
+		       cap.available.second == 8 && cap.available.frame == 9);
+		assert(netmd_parse_disc_capacity(rsp, 45, &cap) < 0);
+	}
+
+	/* parse track time: minute/second/tenth BCD at 28/29/30 */
+	{
+		struct netmd_track_time tt;
+		unsigned char rsp[64];
+		memset(rsp, 0, sizeof(rsp));
+		rsp[28] = 0x03; rsp[29] = 0x45; rsp[30] = 0x07;
+		assert(netmd_parse_track_time(rsp, sizeof(rsp), &tt) == 0);
+		assert(tt.minute == 3 && tt.second == 45 && tt.tenth == 7);
+		assert(netmd_parse_track_time(rsp, 30, &tt) < 0);
+	}
+
 	printf("test_frames: all assertions passed\n");
 	return 0;
 }
