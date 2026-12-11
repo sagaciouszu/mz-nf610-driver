@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -1126,6 +1127,94 @@ out:
 		(void)secure_leave_session(dev);
 	}
 	return ret;
+}
+
+int netmd_download_track(struct netmd_dev_handle *dev, unsigned int track,
+			 FILE *out, unsigned int *codec_out, uint32_t *len_out)
+{
+	unsigned char hostnonce[8], devnonce[8], sessionkey[8];
+	unsigned char cmd[5] = {0x00, 0x10, 0x01, 0x00, 0x00};
+	unsigned char rsp[NETMD_RSP_MAX];
+	const unsigned char *p;
+	uint32_t length;
+	unsigned int codec;
+	int off, ret, transferred = 0;
+	uint32_t done = 0;
+
+	if (!dev || !out || track < 1)
+		return -1;
+	cmd[3] = (track >> 8) & 0xff;
+	cmd[4] = track & 0xff;
+	/* note: MZ-NF610 firmware answers cmd 0x30 with NOT_IMPLEMENTED
+	 * (0x08) in every session variant tried; checkout is not
+	 * implemented on this model. The sequence follows the reference
+	 * for models that support it. */
+
+	(void)secure_leave_session(dev);
+	if (secure_set_protection(dev, 0x01) < 0)
+		goto out_fail;
+	if (secure_enter_session(dev) < 0)
+		goto out_fail;
+	if (secure_send_key_data(dev) < 0)
+		goto out_fail;
+	gcry_randomize(hostnonce, sizeof(hostnonce), GCRY_STRONG_RANDOM);
+	if (secure_session_key_exchange(dev, hostnonce, devnonce) < 0)
+		goto out_fail;
+	if (netmd_secure_session_key(netmd_rootkey, hostnonce, devnonce, sessionkey) < 0)
+		goto out_fail;
+	if (secure_setup_download(dev, sessionkey) < 0)
+		goto out_fail;
+
+	if (secure_send(dev, 0x30, cmd, sizeof(cmd)) < 0)
+		goto out_fail;
+	ret = secure_recv(dev, 0x30, NETMD_SEC_INTERIM, rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		goto out_fail;
+	p = secure_payload(rsp, off);
+	if (ret < off + 10 || memcmp(p, cmd, 3) != 0 || rd16be(p + 3) != track)
+		goto out_fail;
+	codec = p[5];
+	length = ((uint32_t)p[6] << 24) | ((uint32_t)p[7] << 16) |
+		 ((uint32_t)p[8] << 8) | p[9];
+	if (getenv("NETMD_DEBUG"))
+		fprintf(stderr, "download track=%u codec=%02x length=%u\n",
+			track, codec, length);
+
+	while (done < length) {
+		unsigned char buf[65536];
+		uint32_t want = length - done;
+		int chunk = want > sizeof(buf) ? (int)sizeof(buf) : (int)want;
+		int tr = 0;
+
+		ret = libusb_bulk_transfer(dev->usb, 0x81, buf, chunk, &tr, 80000);
+		if (ret < 0 || tr <= 0)
+			goto out_fail;
+		if (fwrite(buf, 1, (size_t)tr, out) != (size_t)tr)
+			goto out_fail;
+		done += (uint32_t)tr;
+		transferred = tr;
+	}
+	(void)transferred;
+
+	ret = secure_recv(dev, 0x30, NETMD_SEC_ACCEPTED, rsp, sizeof(rsp), &off);
+	if (ret < 0)
+		goto out_fail;
+	p = secure_payload(rsp, off);
+	if (ret < off + 7 || memcmp(p, cmd, 3) != 0 || rd16be(p + 5) != 0)
+		goto out_fail;
+
+	if (codec_out)
+		*codec_out = codec;
+	if (len_out)
+		*len_out = length;
+	(void)secure_forget_key(dev);
+	(void)secure_leave_session(dev);
+	return 0;
+
+out_fail:
+	(void)secure_forget_key(dev);
+	(void)secure_leave_session(dev);
+	return -1;
 }
 int netmd_get_track_count(struct netmd_dev_handle *dev)
 {

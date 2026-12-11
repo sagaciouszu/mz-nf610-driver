@@ -43,6 +43,7 @@ static void usage(FILE *out, const char *prog)
 		"  track-bitrate <n>  print encoding/channel\n"
 		"  track-flags <n>    print track flags\n"
 		"  record <wav> [title]  record a 44.1kHz 16-bit PCM WAV\n"
+		"  download <track> <path>  download raw track frames\n"
 		"  send-raw <hex bytes> send one frame, print the reply in hex\n",
 		prog);
 }
@@ -221,7 +222,7 @@ static int is_device_command(const char *cmd)
 		"delete-track", "wipe", "cache-toc", "sync-toc",
 		"rename-disc", "rename-track", "disc-info", "group-add",
 		"group-delete", "group-rename", "group-put", "group-move",
-		"goto-time", "track-bitrate", "track-flags", "record",
+		"goto-time", "track-bitrate", "track-flags", "record", "download",
 	};
 	size_t i;
 
@@ -588,6 +589,29 @@ int main(int argc, char **argv)
 				ret = 1;
 			} else {
 				printf("recorded track %u\n", track);
+				ret = 0;
+			}
+		}
+	} else if (strcmp(cmd, "download") == 0) {
+		unsigned track, codec = 0;
+		uint32_t length = 0;
+		FILE *f;
+
+		if (argc < 4 || parse_track_arg(argv[2], 65535, &track)) {
+			fprintf(stderr, "netmd-ctl: download needs a track and a path\n");
+			ret = 1;
+		} else if (!(f = fopen(argv[3], "wb"))) {
+			fprintf(stderr, "netmd-ctl: cannot open %s for writing\n", argv[3]);
+			ret = 1;
+		} else {
+			ret = netmd_download_track(dev, track, f, &codec, &length);
+			fclose(f);
+			if (ret < 0) {
+				fprintf(stderr, "netmd-ctl: download failed\n");
+				ret = 1;
+			} else {
+				printf("downloaded track %u: codec=0x%02x length=%u -> %s\n",
+				       track, codec, length, argv[3]);
 				ret = 0;
 			}
 		}

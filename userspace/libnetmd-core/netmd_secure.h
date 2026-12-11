@@ -26,6 +26,13 @@ struct netmd_dev_handle;
 
 /* Full secure-session recording of raw PCM (44.1kHz, 16-bit, byte-swapped
  * internally from WAV little-endian). Returns 0 and sets *track_out. */
+#include <stdio.h>
+
+/* Download one track's raw frames to out (device bytes, unmodified).
+ * codec_out receives the interim-reply codec byte, len_out its length. */
+int netmd_download_track(struct netmd_dev_handle *dev, unsigned int track,
+			 FILE *out, unsigned int *codec_out, uint32_t *len_out);
+
 int netmd_record_track(struct netmd_dev_handle *dev, const unsigned char *data,
 		       size_t data_len, int channels_mono, const char *title,
 		       unsigned int *track_out);

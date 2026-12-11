@@ -56,7 +56,7 @@ hardware re-verification of the mirror additions is pending a sudo window.
 
 | Reference area | Why excluded |
 |---|---|
-| secure download (netmd_secure_recv_track) | Not yet implemented; the session establishment it shares with upload (enter, EKB send, session-key exchange, setup) is implemented, see below |
+| secure download (netmd_secure_recv_track) | Implemented per reference protocol (session, setup-download, cmd 0x30, bulk receive on EP 0x81, accepted handshake; CLI download). The MZ-NF610 firmware answers cmd 0x30 with NOT_IMPLEMENTED (0x08) in every session variant, while sibling secure commands (0x23 get UUID) work in the same session: checkout is simply not implemented on this model. Code retained for models that support it. |
 | netmd_secure_delete_track (signature-based) | Deletes protected tracks using a device signature; plain delete-track covers unprotected tracks |
 
 ## Upload (implemented)
