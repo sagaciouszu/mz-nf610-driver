@@ -49,12 +49,20 @@ static int netmd_raw_open(struct inode *inode, struct file *file)
 
 	mutex_lock(&state_mutex);
 	dev = g_dev;
-	if (!dev || dev->disconnected) {
+	if (!dev) {
 		mutex_unlock(&state_mutex);
 		return -ENODEV;
 	}
 	kref_get(&dev->kref);
 	mutex_unlock(&state_mutex);
+
+	mutex_lock(&dev->io_mutex);
+	if (dev->disconnected) {
+		mutex_unlock(&dev->io_mutex);
+		kref_put(&dev->kref, netmd_raw_destroy);
+		return -ENODEV;
+	}
+	mutex_unlock(&dev->io_mutex);
 
 	file->private_data = dev;
 	return 0;
@@ -346,13 +354,6 @@ static int netmd_raw_probe(struct usb_interface *intf,
 	struct netmd_raw_dev *dev;
 	int ret;
 
-	mutex_lock(&state_mutex);
-	if (g_dev) {
-		mutex_unlock(&state_mutex);
-		return -EBUSY;
-	}
-	mutex_unlock(&state_mutex);
-
 	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
 	if (!dev)
 		return -ENOMEM;
@@ -375,16 +376,17 @@ static int netmd_raw_probe(struct usb_interface *intf,
 	dev->misc.groups = netmd_raw_groups;
 
 	mutex_lock(&state_mutex);
+	if (g_dev) {
+		mutex_unlock(&state_mutex);
+		ret = -EBUSY;
+		goto err_free;
+	}
 	g_dev = dev;
 	mutex_unlock(&state_mutex);
 
 	ret = misc_register(&dev->misc);
 	if (ret) {
 		pr_err("misc_register failed: %d\n", ret);
-		mutex_lock(&state_mutex);
-		if (g_dev == dev)
-			g_dev = NULL;
-		mutex_unlock(&state_mutex);
 		goto err_free;
 	}
 	dev_set_drvdata(dev->misc.this_device, dev);
@@ -395,6 +397,10 @@ static int netmd_raw_probe(struct usb_interface *intf,
 	return 0;
 
 err_free:
+	mutex_lock(&state_mutex);
+	if (g_dev == dev)
+		g_dev = NULL;
+	mutex_unlock(&state_mutex);
 	usb_put_dev(dev->udev);
 	mutex_destroy(&dev->io_mutex);
 	kfree(dev);
@@ -408,7 +414,8 @@ static void netmd_raw_disconnect(struct usb_interface *intf)
 	usb_set_intfdata(intf, NULL);
 
 	mutex_lock(&state_mutex);
-	g_dev = NULL;
+	if (g_dev == dev)
+		g_dev = NULL;
 	mutex_unlock(&state_mutex);
 
 	mutex_lock(&dev->io_mutex);

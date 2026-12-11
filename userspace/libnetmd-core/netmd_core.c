@@ -70,6 +70,8 @@ static int netmd_send_msg(libusb_device_handle *usb, const unsigned char *cmd, s
 	unsigned char pollbuf[4];
 	int ret;
 
+	if (len > 65535)
+		return -1;
 	ret = netmd_poll(usb, pollbuf, 1);
 	if (ret != 0)
 		return (ret < 0) ? ret : -1;
@@ -100,6 +102,8 @@ int netmd_context_init(struct netmd_context **ctx)
 	struct netmd_context *c;
 	int ret;
 
+	if (!ctx)
+		return -1;
 	c = calloc(1, sizeof(*c));
 	if (!c)
 		return -1;
@@ -133,6 +137,8 @@ int netmd_device_list(struct netmd_context *ctx, struct netmd_device_info *out, 
 	ssize_t n, i;
 	int count = 0;
 
+	if (!ctx || !out || max <= 0)
+		return -1;
 	n = libusb_get_device_list(ctx->usb, &list);
 	if (n < 0)
 		return (int)n;
@@ -174,10 +180,10 @@ int netmd_open(struct netmd_context *ctx, int index, struct netmd_dev_handle **o
 		return -1;
 	*out = NULL;
 	if (index < 0 || index >= 16)
-		return -1;
+		return LIBUSB_ERROR_INVALID_PARAM;
 	ret = netmd_device_list(ctx, infos, 16);
 	if (ret <= index)
-		return -1;
+		return LIBUSB_ERROR_NO_DEVICE;
 
 	n = libusb_get_device_list(ctx->usb, &list);
 	if (n < 0)
@@ -217,7 +223,7 @@ int netmd_open(struct netmd_context *ctx, int index, struct netmd_dev_handle **o
 		break;
 	}
 	libusb_free_device_list(list, 1);
-	return *out ? 0 : -1;
+	return *out ? 0 : LIBUSB_ERROR_NO_DEVICE;
 }
 
 void netmd_close(struct netmd_dev_handle *dev)

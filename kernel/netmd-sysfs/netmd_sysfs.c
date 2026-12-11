@@ -408,9 +408,16 @@ static int netmd_sysfs_open(struct inode *inode, struct file *file)
 
 	mutex_lock(&netmd_state_mutex);
 	list_for_each_entry(dev, &netmd_dev_list, node) {
-		if (dev->misc.minor == minor && !dev->disconnected) {
+		if (dev->misc.minor == minor) {
 			kref_get(&dev->kref);
 			mutex_unlock(&netmd_state_mutex);
+			mutex_lock(&dev->lock);
+			if (dev->disconnected) {
+				mutex_unlock(&dev->lock);
+				kref_put(&dev->kref, netmd_sysfs_destroy);
+				return -ENODEV;
+			}
+			mutex_unlock(&dev->lock);
 			file->private_data = dev;
 			return 0;
 		}

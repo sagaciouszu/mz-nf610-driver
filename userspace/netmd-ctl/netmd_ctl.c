@@ -128,7 +128,7 @@ static int parse_hex(const char *s, unsigned char *out, size_t outsz, size_t *ou
 			hi = -1;
 		}
 	}
-	if (hi >= 0)
+	if (hi >= 0 || n == 0)
 		return -1;
 	*outlen = n;
 	return 0;

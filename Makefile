@@ -20,6 +20,7 @@ install: all
 	$(MAKE) -C userspace/libnetmd-core install
 	install -D -m 0755 userspace/netmd-ctl/netmd-ctl $(DESTDIR)/usr/bin/netmd-ctl
 	install -D -m 0644 udev/99-netmd.rules $(DESTDIR)/etc/udev/rules.d/99-netmd.rules
+	@if [ -z "$(DESTDIR)" ] && command -v depmod >/dev/null; then depmod -a $(KVER); fi
 
 uninstall:
 	$(MAKE) -C kernel/netmd-raw uninstall
