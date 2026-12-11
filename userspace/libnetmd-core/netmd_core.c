@@ -6,7 +6,7 @@
 #include "netmd_core.h"
 
 #define NETMD_POLL_TRIES	30
-#define NETMD_POLL_TIMEOUT_MS	100
+#define NETMD_POLL_TIMEOUT_MS	1000
 #define NETMD_CTRL_TIMEOUT_MS	1000
 #define NETMD_RSP_MAX		256
 
@@ -170,6 +170,9 @@ int netmd_open(struct netmd_context *ctx, int index, struct netmd_dev_handle **o
 	ssize_t n, i;
 	int ret, count = 0;
 
+	if (!out || !ctx)
+		return -1;
+	*out = NULL;
 	if (index < 0 || index >= 16)
 		return -1;
 	ret = netmd_device_list(ctx, infos, 16);
@@ -293,6 +296,8 @@ static int change_track(struct netmd_dev_handle *dev, int dir)
 	unsigned char cmd[11], rsp[NETMD_RSP_MAX];
 	int n = netmd_build_change_track(dir, cmd);
 
+	if (n < 0)
+		return -1;
 	return netmd_exchange(dev, cmd, (size_t)n, rsp, sizeof(rsp)) < 0 ? -1 : 0;
 }
 
@@ -305,6 +310,8 @@ int netmd_goto(struct netmd_dev_handle *dev, unsigned track)
 	unsigned char cmd[11], rsp[NETMD_RSP_MAX];
 	int n = netmd_build_goto(track, cmd);
 
+	if (n < 0)
+		return -1;
 	return netmd_exchange(dev, cmd, (size_t)n, rsp, sizeof(rsp)) < 0 ? -1 : 0;
 }
 

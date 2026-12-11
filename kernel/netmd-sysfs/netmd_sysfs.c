@@ -10,9 +10,10 @@
 #include <linux/idr.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/version.h>
 
 #define NETMD_POLL_TRIES	30
-#define NETMD_POLL_TIMEOUT	100
+#define NETMD_POLL_TIMEOUT	1000
 #define NETMD_CTRL_TIMEOUT	1000
 #define NETMD_RSP_MAX		256
 #define NETMD_INST_MAX		32
@@ -202,8 +203,12 @@ static ssize_t control_show(struct device *d, struct device_attribute *attr,
 			    char *buf)
 {
 	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	int ret;
 
-	return sysfs_emit(buf, "%s", dev->last_control);
+	mutex_lock(&dev->lock);
+	ret = sysfs_emit(buf, "%s", dev->last_control);
+	mutex_unlock(&dev->lock);
+	return ret;
 }
 
 static ssize_t control_store(struct device *d, struct device_attribute *attr,
@@ -530,7 +535,11 @@ static int __init netmd_sysfs_init(void)
 {
 	int ret;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	netmd_class = class_create("netmd");
+#else
+	netmd_class = class_create(THIS_MODULE, "netmd");
+#endif
 	if (IS_ERR(netmd_class))
 		return PTR_ERR(netmd_class);
 	ida_init(&netmd_ida);

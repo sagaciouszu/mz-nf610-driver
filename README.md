@@ -5,7 +5,7 @@ Linux driver ecosystem for the Sony MZ-NF610 NetMD MiniDisc recorder (USB ID `05
 ## Architecture
 
 1. **UAPI Header** (`include/netmd_uapi.h`): Shared layout for ioctl commands and devinfo structures.
-2. **Raw Kernel Module** (`kernel/netmd-raw/`): Character device (`/dev/netmd-raw0`) for direct control transfers, bulk I/O, and raw frame access.
+2. **Raw Kernel Module** (`kernel/netmd-raw/`): Character device (`/dev/netmd-raw`) for direct control transfers, bulk I/O, and raw frame access.
 3. **Sysfs Kernel Module** (`kernel/netmd-sysfs/`): High-level sysfs driver (`/sys/class/netmd/netmd0/`) with embedded protocol engine for transport controls (`play`, `pause`, `stop`, `next`, `prev`, `restart`, `goto`) and disc status.
 4. **Core Library** (`userspace/libnetmd-core/`): Native C library (`libnetmd-core.a` / `.so`) providing clean C APIs over `libusb-1.0` for enumeration, transport commands, status parsing, and raw frame exchanges.
 5. **CLI Control Tool** (`userspace/netmd-ctl/`): Command-line utility to query status, inspect titles, control playback, and execute raw frame transfers.
@@ -63,6 +63,9 @@ Load kernel modules:
 
 ```bash
 sudo insmod kernel/netmd-raw/netmd_raw.ko
+# unload netmd-raw before loading netmd-sysfs; only one driver claims
+# the interface at a time
+sudo rmmod netmd_raw
 sudo insmod kernel/netmd-sysfs/netmd_sysfs.ko
 ```
 

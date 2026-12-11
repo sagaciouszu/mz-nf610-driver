@@ -1,4 +1,5 @@
 #include <string.h>
+#include <limits.h>
 
 #include "netmd_frames.h"
 
@@ -133,7 +134,11 @@ static int parse_uint_span(const char *s, unsigned int *out, int *len)
 	if (s[0] < '0' || s[0] > '9')
 		return -1;
 	while (s[i] >= '0' && s[i] <= '9') {
-		v = v * 10 + (unsigned int)(s[i] - '0');
+		unsigned int d = (unsigned int)(s[i] - '0');
+
+		if (v > (UINT_MAX - d) / 10)
+			return -1;
+		v = v * 10 + d;
 		i++;
 	}
 	*out = v;

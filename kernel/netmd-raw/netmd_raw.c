@@ -298,6 +298,8 @@ static ssize_t vendor_id_show(struct device *d, struct device_attribute *attr,
 {
 	struct netmd_raw_dev *dev = dev_get_drvdata(d);
 
+	if (!dev)
+		return -ENODEV;
 	return sysfs_emit(buf, "0x%04x\n", dev->vendor_id);
 }
 
@@ -306,6 +308,8 @@ static ssize_t product_id_show(struct device *d, struct device_attribute *attr,
 {
 	struct netmd_raw_dev *dev = dev_get_drvdata(d);
 
+	if (!dev)
+		return -ENODEV;
 	return sysfs_emit(buf, "0x%04x\n", dev->product_id);
 }
 
@@ -370,16 +374,20 @@ static int netmd_raw_probe(struct usb_interface *intf,
 	dev->misc.fops = &netmd_raw_fops;
 	dev->misc.groups = netmd_raw_groups;
 
-	ret = misc_register(&dev->misc);
-	if (ret) {
-		pr_err("misc_register failed: %d\n", ret);
-		goto err_free;
-	}
-	dev_set_drvdata(dev->misc.this_device, dev);
-
 	mutex_lock(&state_mutex);
 	g_dev = dev;
 	mutex_unlock(&state_mutex);
+
+	ret = misc_register(&dev->misc);
+	if (ret) {
+		pr_err("misc_register failed: %d\n", ret);
+		mutex_lock(&state_mutex);
+		if (g_dev == dev)
+			g_dev = NULL;
+		mutex_unlock(&state_mutex);
+		goto err_free;
+	}
+	dev_set_drvdata(dev->misc.this_device, dev);
 
 	usb_set_intfdata(intf, dev);
 	dev_info(&intf->dev, "NetMD recorder attached as /dev/netmd-raw (%04x:%04x %s)\n",

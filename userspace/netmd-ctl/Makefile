@@ -4,6 +4,9 @@ CORE := ../libnetmd-core
 
 all: netmd-ctl
 
+$(CORE)/libnetmd-core.a:
+	$(MAKE) -C $(CORE)
+
 netmd-ctl: netmd_ctl.c $(CORE)/netmd_core.h $(CORE)/netmd_frames.h $(CORE)/libnetmd-core.a
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags libusb-1.0) -I$(CORE) -o $@ $< $(CORE)/libnetmd-core.a $(shell pkg-config --libs libusb-1.0)
 

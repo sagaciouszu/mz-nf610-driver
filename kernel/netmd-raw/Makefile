@@ -1,5 +1,5 @@
 obj-m := netmd_raw.o
-ccflags-y := -I$(src)/../../include -Wall
+ccflags-y := -I$(src) -I$(src)/../../include -Wall
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 

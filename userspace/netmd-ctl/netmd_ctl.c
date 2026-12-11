@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <limits.h>
 #include <libusb-1.0/libusb.h>
 
 #include "netmd_core.h"
@@ -152,6 +154,33 @@ static int cmd_send_raw(struct netmd_dev_handle *dev, const char *arg)
 	return 0;
 }
 
+static int parse_track_arg(const char *s, long max, unsigned *out)
+{
+	char *end;
+	long v;
+
+	errno = 0;
+	v = strtol(s, &end, 10);
+	if (errno || end == s || *end != '\0' || v < 0 || v > max)
+		return -1;
+	*out = (unsigned)v;
+	return 0;
+}
+
+static int is_device_command(const char *cmd)
+{
+	static const char *const cmds[] = {
+		"status", "play", "pause", "stop", "next", "prev", "restart",
+		"goto", "disc-title", "track-title", "track-count", "send-raw",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++)
+		if (strcmp(cmd, cmds[i]) == 0)
+			return 1;
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct netmd_context *ctx;
@@ -179,8 +208,16 @@ int main(int argc, char **argv)
 		goto out;
 	}
 
-	if (need_device(ctx, &dev))
+	if (!is_device_command(cmd)) {
+		usage(stderr, argv[0]);
+		ret = 1;
+		goto out;
+	}
+
+	if (need_device(ctx, &dev)) {
+		ret = 1;
 		goto err;
+	}
 
 	if (strcmp(cmd, "status") == 0) {
 		ret = cmd_status(dev);
@@ -197,11 +234,13 @@ int main(int argc, char **argv)
 	} else if (strcmp(cmd, "restart") == 0) {
 		ret = netmd_restart(dev) ? 1 : 0;
 	} else if (strcmp(cmd, "goto") == 0) {
-		if (argc < 3) {
-			fprintf(stderr, "netmd-ctl: goto needs a track number\n");
+		unsigned track;
+
+		if (argc < 3 || parse_track_arg(argv[2], 255, &track)) {
+			fprintf(stderr, "netmd-ctl: goto needs a track number 0-255\n");
 			ret = 1;
 		} else {
-			ret = netmd_goto(dev, (unsigned)atoi(argv[2])) ? 1 : 0;
+			ret = netmd_goto(dev, track) ? 1 : 0;
 		}
 	} else if (strcmp(cmd, "disc-title") == 0) {
 		char title[256];
@@ -217,11 +256,13 @@ int main(int argc, char **argv)
 	} else if (strcmp(cmd, "track-title") == 0) {
 		char title[256];
 
-		if (argc < 3) {
+		unsigned track;
+
+		if (argc < 3 || parse_track_arg(argv[2], 65535, &track)) {
 			fprintf(stderr, "netmd-ctl: track-title needs a track number\n");
 			ret = 1;
 		} else {
-			ret = netmd_get_track_title(dev, (unsigned)atoi(argv[2]),
+			ret = netmd_get_track_title(dev, track,
 						    title, sizeof(title));
 			if (ret < 0) {
 				fprintf(stderr, "netmd-ctl: track title query failed\n");

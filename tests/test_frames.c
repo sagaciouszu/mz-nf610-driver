@@ -66,8 +66,9 @@ int main(void)
 
 	/* track title query, word at offset 7 */
 	n = netmd_build_track_title_query(0x0102, buf);
-	assert(n == 19);
-	assert(buf[6] == 0x02 && buf[7] == 0x01 && buf[8] == 0x02);
+	expect_frame("tracktitle", buf, n, (const unsigned char[]){
+		0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x02, 0x01, 0x02, 0x30,
+		0x00, 0x0a, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 }, 19);
 
 	/* parse status: interim reply asks for another round */
 	{
@@ -119,6 +120,7 @@ int main(void)
 	assert(netmd_parse_track_count("0-0;Y//") == 0);
 	assert(netmd_parse_track_count("0;X//") == 0);
 	assert(netmd_parse_track_count("0;X//A//B//") == 2);
+	assert(netmd_parse_track_count("0-9999999999;X//") == 0);
 	assert(netmd_parse_track_count("") < 0);
 	assert(netmd_parse_track_count("garbage") < 0);
 
