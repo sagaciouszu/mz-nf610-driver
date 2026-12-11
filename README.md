@@ -15,7 +15,17 @@ Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder.
 
 ## Building
 
-Prerequisites: `gcc`, `make`, kernel headers, `libusb-1.0-devel`, and `libgcrypt-devel`.
+## Requirements
+
+You need a C compiler, `make`, kernel headers for the running kernel, and the libusb and libgcrypt development files. At runtime the tools link against `libusb-1.0.so.0` and `libgcrypt.so.20`.
+
+| Distro family | Install command |
+|---|---|
+| Arch | `sudo pacman -S base-devel linux-headers libusb libgcrypt` |
+| Debian and Ubuntu | `sudo apt install build-essential libusb-1.0-0-dev libgcrypt20-dev linux-headers-$(uname -r)` |
+| Fedora | `sudo dnf install gcc make kernel-devel libusb1-devel libgcrypt-devel` |
+
+Kernel headers must match the running kernel. On Arch derivatives the package name follows your kernel, for example `linux-omarchy-headers` or `linux-zen-headers`. DKMS is optional and only needed for automatic rebuilds by the configs in `kernel/*/dkms.conf`.
 
 ```bash
 make all
