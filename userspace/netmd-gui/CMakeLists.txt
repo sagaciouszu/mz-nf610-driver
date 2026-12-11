@@ -4,9 +4,10 @@ project(netmd-gui VERSION 1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 include(GNUInstallDirs)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick)
+find_package(Qt6 REQUIRED COMPONENTS Quick Widgets)
 find_package(KF6Kirigami REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
@@ -27,7 +28,7 @@ qt_add_executable(netmd-gui
     src/devicebackend.cpp
     src/deviceworker.cpp
     netmd-gui.qrc)
-target_link_libraries(netmd-gui PRIVATE Qt6::Quick KF6::Kirigami netmdcore)
+target_link_libraries(netmd-gui PRIVATE Qt6::Quick Qt6::Widgets KF6::Kirigami netmdcore)
 
 install(TARGETS netmd-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES netmd-gui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

@@ -103,6 +103,17 @@ Downloading tracks (`netmd-ctl download`) is implemented per the reference proto
 
 WAV samples are little-endian. PCM recording byte-swaps each sample internally. ATRAC3 frames pass through unchanged. The WAV parser finds the `data` chunk and rejects anything that is not 44.1kHz. MP3 and FLAC files need conversion first, for example with ffmpeg.
 
+## GUI
+
+The Kirigami application in `userspace/netmd-gui/` manages the recorder with a graphical interface. Build it with:
+
+```bash
+make gui
+userspace/netmd-gui/build/netmd-gui
+```
+
+It needs Qt 6 Quick and KF6 Kirigami at build time. The window shows device status and capacity, the track list with rename, move, and delete actions, disc groups, and a recording panel with progress. Design notes are in `docs/gui-app-design.md`.
+
 ## Documentation
 
 - `docs/missing-functions.md` maps every reference function to this codebase and notes the gaps.

@@ -1,6 +1,6 @@
 KVER ?= $(shell uname -r)
 
-.PHONY: all kmod-raw kmod-sysfs userspace clean install uninstall
+.PHONY: all kmod-raw kmod-sysfs userspace gui clean install uninstall
 
 all: kmod-raw kmod-sysfs userspace
 
@@ -13,6 +13,10 @@ kmod-sysfs:
 userspace:
 	$(MAKE) -C userspace/libnetmd-core
 	$(MAKE) -C userspace/netmd-ctl
+
+gui:
+	cmake -S userspace/netmd-gui -B userspace/netmd-gui/build
+	cmake --build userspace/netmd-gui/build
 
 install: all
 	$(MAKE) -C kernel/netmd-raw install
