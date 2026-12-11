@@ -1,91 +1,101 @@
 # Sony MZ-NF610 NetMD Linux driver suite
 
-Linux driver ecosystem for the Sony MZ-NF610 NetMD MiniDisc recorder (USB ID `054c:00c9`).
+Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder.
 
 ## Architecture
 
-1. **UAPI Header** (`include/netmd_uapi.h`): Shared layout for ioctl commands and devinfo structures.
-2. **Raw Kernel Module** (`kernel/netmd-raw/`): Character device (`/dev/netmd-raw`) for direct control transfers, bulk I/O, and raw frame access.
-3. **Sysfs Kernel Module** (`kernel/netmd-sysfs/`): High-level sysfs driver (`/sys/class/netmd/netmd0/`) with embedded protocol engine for transport controls (`play`, `pause`, `stop`, `next`, `prev`, `restart`, `goto`) and disc status.
-4. **Core Library** (`userspace/libnetmd-core/`): C library (`libnetmd-core.a` / `.so`) over `libusb-1.0`. It exposes enumeration, transport commands, status parsing, and raw frame exchange.
-5. **CLI Control Tool** (`userspace/netmd-ctl/`): Command-line utility to query status, inspect titles, control playback, and send raw frames.
-6. **udev Rules & DKMS** (`udev/`, `kernel/*/`): Hotplug permissions and DKMS build scripts for persistent out-of-tree kernel module management.
+1. `include/netmd_uapi.h`. Ioctl commands and devinfo structures shared by kernel and userspace.
+2. `kernel/netmd-raw/`. Character device `/dev/netmd-raw` for control transfers, bulk transfers, and raw frame access.
+3. `kernel/netmd-sysfs/`. Sysfs controls at `/sys/class/netmd/netmd0/` for playback, titles, and track management.
+4. `userspace/libnetmd-core/`. C library (`libnetmd-core.a` and `libnetmd-core.so`) over `libusb-1.0`. It covers enumeration, playback control, titles, disc groups, and secure track recording.
+5. `userspace/netmd-ctl/`. Command-line tool for all of the above.
+6. `udev/99-netmd.rules` and per-module `dkms.conf` files. Device permissions and DKMS builds for the kernel modules.
 
 ## Building
 
-Prerequisites: `gcc`, `make`, kernel headers, `libusb-1.0-devel`, `libgcrypt-devel`.
-
-Recording (`netmd-ctl record`) accepts 44.1kHz 16-bit PCM WAV (stereo/mono) and pre-encoded ATRAC3 WAV (LP2/LP4).
+Prerequisites: `gcc`, `make`, kernel headers, `libusb-1.0-devel`, and `libgcrypt-devel`.
 
 ```bash
 make all
-```
-
-To test without installation:
-
-```bash
 ./tests/integration.sh
 ```
 
-## Quick start (userspace CLI)
+The integration script builds everything and runs the unit and audit tests. It also prints the manual hardware steps.
+
+## Quick start
 
 ```bash
-# List connected NetMD devices
-./userspace/netmd-ctl/netmd-ctl list
+# List devices and inspect the first one
+userspace/netmd-ctl/netmd-ctl list
+userspace/netmd-ctl/netmd-ctl info
 
-# Inspect recorder info
-./userspace/netmd-ctl/netmd-ctl info
+# Status, titles, and disc information
+userspace/netmd-ctl/netmd-ctl status
+userspace/netmd-ctl/netmd-ctl disc-title
+userspace/netmd-ctl/netmd-ctl track-title 1
+userspace/netmd-ctl/netmd-ctl track-time 1
+userspace/netmd-ctl/netmd-ctl capacity
+userspace/netmd-ctl/netmd-ctl disc-info
 
-# Query operating status and position
-./userspace/netmd-ctl/netmd-ctl status
+# Playback
+userspace/netmd-ctl/netmd-ctl play
+userspace/netmd-ctl/netmd-ctl pause
+userspace/netmd-ctl/netmd-ctl stop
+userspace/netmd-ctl/netmd-ctl next
+userspace/netmd-ctl/netmd-ctl prev
+userspace/netmd-ctl/netmd-ctl restart
+userspace/netmd-ctl/netmd-ctl goto 3
+userspace/netmd-ctl/netmd-ctl goto-time 3 1:02:03
+userspace/netmd-ctl/netmd-ctl ff
+userspace/netmd-ctl/netmd-ctl rew
 
-# Transport controls
-./userspace/netmd-ctl/netmd-ctl play
-./userspace/netmd-ctl/netmd-ctl pause
-./userspace/netmd-ctl/netmd-ctl stop
-./userspace/netmd-ctl/netmd-ctl next
-./userspace/netmd-ctl/netmd-ctl goto 3
+# Track and disc management
+userspace/netmd-ctl/netmd-ctl rename-track 1 "New Title"
+userspace/netmd-ctl/netmd-ctl rename-disc "New Disc Title"
+userspace/netmd-ctl/netmd-ctl move-track 3 1
+userspace/netmd-ctl/netmd-ctl delete-track 2
+userspace/netmd-ctl/netmd-ctl group-add "My Group"
+userspace/netmd-ctl/netmd-ctl group-put 1 1
+userspace/netmd-ctl/netmd-ctl wipe --yes
 
-# Titles
-./userspace/netmd-ctl/netmd-ctl disc-title
-./userspace/netmd-ctl/netmd-ctl track-count
-./userspace/netmd-ctl/netmd-ctl track-title 1
+# Recording
+userspace/netmd-ctl/netmd-ctl record song.wav
+userspace/netmd-ctl/netmd-ctl record song.wav "Song Title"
 ```
 
-## Hardware installation (root required)
+Recording accepts 44.1kHz 16-bit PCM WAV (stereo or mono) and pre-encoded ATRAC3 WAV (LP2 and LP4). `wipe` deletes every track and requires `--yes`.
 
-Copy udev rules to allow unprivileged access:
+Downloading tracks (`netmd-ctl download`) is implemented per the reference protocol. The MZ-NF610 firmware answers the receive command with NOT_IMPLEMENTED, so downloads do not work on this model. See `docs/missing-functions.md`.
+
+## Hardware installation
+
+Copy the udev rules first. `netmd-ctl` then runs without root.
 
 ```bash
 sudo cp udev/99-netmd.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-Load kernel modules:
+Load one kernel module at a time. Only one driver can claim the interface.
 
 ```bash
 sudo insmod kernel/netmd-raw/netmd_raw.ko
-# unload netmd-raw before loading netmd-sysfs; only one driver claims
-# the interface at a time
 sudo rmmod netmd_raw
 sudo insmod kernel/netmd-sysfs/netmd_sysfs.ko
-```
-
-Use sysfs controls:
-
-```bash
 cat /sys/class/netmd/netmd0/disc_title
-cat /sys/class/netmd/netmd0/status
+cat /sys/class/netmd/netmd0/current_track
 echo play | sudo tee /sys/class/netmd/netmd0/control
 echo stop | sudo tee /sys/class/netmd/netmd0/control
 ```
 
-Install system-wide:
+Install everything system-wide with `sudo make install`. DKMS configs in `kernel/netmd-raw/dkms.conf` and `kernel/netmd-sysfs/dkms.conf` build the modules for new kernels.
 
-```bash
-sudo make install
-```
+## Documentation
+
+- `docs/missing-functions.md` maps every reference function to this codebase and notes the gaps.
+- `docs/netmd-sysfs-multi-unit.md` explains multi-unit device handling in the sysfs module.
+- `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the original design and plan.
 
 ## License
 
-GPL-2.0-only
+GPL-2.0-only. See `LICENSE`.
