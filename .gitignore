@@ -1,0 +1,12 @@
+*.o
+*.ko
+*.cmd
+*.mod
+*.mod.c
+Module.symvers
+modules.order
+*.a
+*.so
+*.so.*
+netmd-ctl
+.cache/
