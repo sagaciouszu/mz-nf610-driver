@@ -13,7 +13,9 @@ Linux driver ecosystem for the Sony MZ-NF610 NetMD MiniDisc recorder (USB ID `05
 
 ## Building
 
-Prerequisites: `gcc`, `make`, kernel headers, `libusb-1.0-devel`.
+Prerequisites: `gcc`, `make`, kernel headers, `libusb-1.0-devel`, `libgcrypt-devel`.
+
+Recording (`netmd-ctl record`) accepts 44.1kHz 16-bit PCM WAV (stereo/mono) and pre-encoded ATRAC3 WAV (LP2/LP4).
 
 ```bash
 make all

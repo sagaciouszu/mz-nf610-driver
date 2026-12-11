@@ -2,6 +2,8 @@
 set -euo pipefail
 
 PROJ_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEST_TMP="$(mktemp -d)"
+trap 'rm -rf "$TEST_TMP"' EXIT
 
 echo "=================================================================="
 echo " NetMD Driver Ecosystem Integration & Verification Suite"
@@ -10,32 +12,32 @@ echo "=================================================================="
 echo
 
 echo "[1/6] Running UAPI header compile assertion..."
-cc -I"$PROJ_DIR/include" -Wall -Wextra -Werror "$PROJ_DIR/tests/test_uapi_compile.c" -o /opt/vault/tmp/opencode/test_uapi
-/opt/vault/tmp/opencode/test_uapi
+cc -I"$PROJ_DIR/include" -Wall -Wextra -Werror "$PROJ_DIR/tests/test_uapi_compile.c" -o $TEST_TMP/test_uapi
+$TEST_TMP/test_uapi
 echo "  OK: UAPI sizes and alignments match spec"
 
 echo "[2/6] Running frame encoder/decoder test suite..."
 cc -I"$PROJ_DIR/include" -I"$PROJ_DIR/userspace/libnetmd-core" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_frames.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_frames.c" \
-	-o /opt/vault/tmp/opencode/test_frames
-/opt/vault/tmp/opencode/test_frames
+	-o $TEST_TMP/test_frames
+$TEST_TMP/test_frames
 echo "  OK: Frame unit tests pass"
 cc -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_api_guards.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_core.c" \
 	"$PROJ_DIR/userspace/libnetmd-core/netmd_frames.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_secure.c" \
 	$(pkg-config --cflags --libs libusb-1.0) $(pkg-config --cflags --libs libgcrypt) \
-	-o /opt/vault/tmp/opencode/test_api_guards
-/opt/vault/tmp/opencode/test_api_guards
+	-o $TEST_TMP/test_api_guards
+$TEST_TMP/test_api_guards
 make -C "$PROJ_DIR/userspace/libnetmd-core" >/dev/null 2>&1 || make -C "$PROJ_DIR/userspace/libnetmd-core" >/dev/null
 cc -I"$PROJ_DIR/userspace/netmd-ctl" -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_cli_parse.c" "$PROJ_DIR/userspace/libnetmd-core/libnetmd-core.a" \
 	$(pkg-config --cflags --libs libusb-1.0) $(pkg-config --cflags --libs libgcrypt) \
-	-o /opt/vault/tmp/opencode/test_cli_parse
-/opt/vault/tmp/opencode/test_cli_parse
+	-o $TEST_TMP/test_cli_parse
+$TEST_TMP/test_cli_parse
 cc -I"$PROJ_DIR/userspace/libnetmd-core" -I"$PROJ_DIR/include" -Wall -Wextra -Werror \
 	"$PROJ_DIR/tests/test_secure.c" "$PROJ_DIR/userspace/libnetmd-core/netmd_secure.c" \
-	$(pkg-config --cflags --libs libgcrypt) -o /opt/vault/tmp/opencode/test_secure
-/opt/vault/tmp/opencode/test_secure
+	$(pkg-config --cflags --libs libgcrypt) -o $TEST_TMP/test_secure
+$TEST_TMP/test_secure
 python3 "$PROJ_DIR/tests/test_kernel_races.py"
 python3 "$PROJ_DIR/tests/test_sysfs_multiunit.py"
 echo "  OK: Audit regression tests pass"

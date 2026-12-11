@@ -10,3 +10,12 @@ modules.order
 *.so.*
 /userspace/netmd-ctl/netmd-ctl
 .cache/
+tests/test_uapi
+tests/test_frames
+tests/test_api_guards
+tests/test_cli_parse
+tests/test_secure
+*.wav
+*.flac
+*.mp3
+*.aea
