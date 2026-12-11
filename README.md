@@ -15,7 +15,7 @@ Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder.
 
 ## Building
 
-## Requirements
+### Requirements
 
 You need a C compiler, `make`, kernel headers for the running kernel, and the libusb and libgcrypt development files. At runtime the tools link against `libusb-1.0.so.0` and `libgcrypt.so.20`.
 
