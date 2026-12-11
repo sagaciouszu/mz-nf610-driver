@@ -35,6 +35,17 @@ static const u8 netmd_frame_status[] = {
 	0x00, 0x18, 0x09, 0x80, 0x01, 0x04, 0x30, 0x88, 0x02, 0x00,
 	0x30, 0x88, 0x05, 0x00, 0x30, 0x00, 0x03, 0x00, 0x30, 0x00,
 	0x02, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_ff[] = {
+	0x00, 0x18, 0xc3, 0xff, 0x39, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_rew[] = {
+	0x00, 0x18, 0xc3, 0xff, 0x49, 0x00, 0x00, 0x00 };
+static const u8 netmd_frame_cache_toc[] = {
+	0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x03, 0x00 };
+static const u8 netmd_frame_sync_toc[] = {
+	0x00, 0x18, 0x08, 0x10, 0x18, 0x02, 0x00, 0x00 };
+static const u8 netmd_frame_capacity_query[] = {
+	0x00, 0x18, 0x06, 0x02, 0x10, 0x10, 0x00, 0x30, 0x80, 0x03,
+	0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
 static const u8 netmd_frame_disc_title[] = {
 	0x00, 0x18, 0x06, 0x02, 0x20, 0x18, 0x01, 0x00, 0x00, 0x30,
 	0x00, 0x0a, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00 };
@@ -180,6 +191,55 @@ static int netmd_build_goto(unsigned int track, u8 *out)
 	return sizeof(base) + 1;
 }
 
+static int netmd_build_delete_track(unsigned int track, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x40, 0xff, 0x01, 0x00,
+				   0x20, 0x10, 0x01, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[9] = (track >> 8) & 0xff;
+	out[10] = track & 0xff;
+	return sizeof(base);
+}
+
+static int netmd_build_playmode(unsigned int mode, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0xd1, 0xff, 0x01, 0x00,
+				   0x00, 0x00, 0x88, 0x08, 0x00, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[10] = (mode >> 8) & 0xff;
+	out[11] = mode & 0xff;
+	return sizeof(base);
+}
+
+static int netmd_build_move_track(unsigned int start, unsigned int finish, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x43, 0xff, 0x00, 0x00,
+				   0x20, 0x10, 0x01, 0x00, 0x00, 0x20,
+				   0x10, 0x01, 0x00, 0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[9] = (start >> 8) & 0xff;
+	out[10] = start & 0xff;
+	out[14] = (finish >> 8) & 0xff;
+	out[15] = finish & 0xff;
+	return sizeof(base);
+}
+
+static int netmd_build_track_time_query(unsigned int track, u8 *out)
+{
+	static const u8 base[] = { 0x00, 0x18, 0x06, 0x02, 0x20, 0x10,
+				   0x01, 0x00, 0x00, 0x30, 0x00, 0x01,
+				   0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+				   0x00 };
+
+	memcpy(out, base, sizeof(base));
+	out[7] = (track >> 8) & 0xff;
+	out[8] = track & 0xff;
+	return sizeof(base);
+}
+
 static u8 netmd_bcd(u8 v)
 {
 	return (u8)((v >> 4) * 10 + (v & 0x0f));
@@ -273,6 +333,18 @@ static ssize_t control_store(struct device *d, struct device_attribute *attr,
 	} else if (sysfs_streq(token, "prev")) {
 		frame = netmd_frame_prev;
 		frame_len = sizeof(netmd_frame_prev);
+	} else if (sysfs_streq(token, "ff")) {
+		frame = netmd_frame_ff;
+		frame_len = sizeof(netmd_frame_ff);
+	} else if (sysfs_streq(token, "rew")) {
+		frame = netmd_frame_rew;
+		frame_len = sizeof(netmd_frame_rew);
+	} else if (sysfs_streq(token, "cache-toc")) {
+		frame = netmd_frame_cache_toc;
+		frame_len = sizeof(netmd_frame_cache_toc);
+	} else if (sysfs_streq(token, "sync-toc")) {
+		frame = netmd_frame_sync_toc;
+		frame_len = sizeof(netmd_frame_sync_toc);
 	} else if (sysfs_streq(token, "restart")) {
 		frame = netmd_frame_restart;
 		frame_len = sizeof(netmd_frame_restart);
@@ -402,12 +474,128 @@ static ssize_t track_count_show(struct device *d, struct device_attribute *attr,
 	return sysfs_emit(buf, "%d\n", ret);
 }
 
+
+static ssize_t delete_track_store(struct device *d, struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[16], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int track;
+	int ret;
+
+	if (kstrtouint(buf, 10, &track) || track > 65535)
+		return -EINVAL;
+	frame_len = netmd_build_delete_track(track, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t move_track_store(struct device *d, struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[16], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int start, finish;
+	int ret;
+
+	if (sscanf(buf, "%u %u", &start, &finish) != 2 ||
+	    start > 65535 || finish > 65535)
+		return -EINVAL;
+	frame_len = netmd_build_move_track(start, finish, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t playmode_store(struct device *d, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[16], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int mode;
+	int ret;
+
+	if (kstrtouint(buf, 10, &mode) || mode > 65535)
+		return -EINVAL;
+	frame_len = netmd_build_playmode(mode, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	return ret < 0 ? ret : count;
+}
+
+static void netmd_parse_time_at(const u8 *src, unsigned int *h,
+				unsigned int *m, unsigned int *s,
+				unsigned int *f)
+{
+	*h = netmd_bcd(src[0]) * 100 + netmd_bcd(src[1]);
+	*m = netmd_bcd(src[2]);
+	*s = netmd_bcd(src[3]);
+	*f = netmd_bcd(src[4]);
+}
+
+static ssize_t capacity_show(struct device *d, struct device_attribute *attr,
+			     char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 rsp[NETMD_RSP_MAX];
+	unsigned int h, m, s, f;
+	int ret, len = 0;
+
+	ret = netmd_exch(dev, netmd_frame_capacity_query,
+			 sizeof(netmd_frame_capacity_query), rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 46)
+		return -EIO;
+	netmd_parse_time_at(rsp + 27, &h, &m, &s, &f);
+	len += sysfs_emit_at(buf, len, "recorded %u:%02u:%02u.%02u\n", h, m, s, f);
+	netmd_parse_time_at(rsp + 34, &h, &m, &s, &f);
+	len += sysfs_emit_at(buf, len, "total %u:%02u:%02u.%02u\n", h, m, s, f);
+	netmd_parse_time_at(rsp + 41, &h, &m, &s, &f);
+	len += sysfs_emit_at(buf, len, "available %u:%02u:%02u.%02u\n", h, m, s, f);
+	return len;
+}
+
+static ssize_t track_time_show(struct device *d, struct device_attribute *attr,
+			       char *buf)
+{
+	struct netmd_sysfs_dev *dev = dev_get_drvdata(d);
+	u8 frame[19], rsp[NETMD_RSP_MAX];
+	size_t frame_len;
+	unsigned int track;
+	int ret;
+
+	ret = netmd_exch(dev, netmd_frame_status, sizeof(netmd_frame_status),
+			 rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 41)
+		return -EIO;
+	track = netmd_bcd(rsp[35]) * 100 + netmd_bcd(rsp[36]);
+	if (!track)
+		return -ENODEV;
+	frame_len = netmd_build_track_time_query(track, frame);
+	ret = netmd_exch(dev, frame, frame_len, rsp, sizeof(rsp));
+	if (ret < 0)
+		return ret;
+	if (ret < 31)
+		return -EIO;
+	return sysfs_emit(buf, "%u:%02u.%u\n", netmd_bcd(rsp[28]),
+			  netmd_bcd(rsp[29]), netmd_bcd(rsp[30]));
+}
+
 static DEVICE_ATTR_RW(control);
 static DEVICE_ATTR_RO(status);
 static DEVICE_ATTR_RO(position);
 static DEVICE_ATTR_RW(current_track);
 static DEVICE_ATTR_RO(disc_title);
 static DEVICE_ATTR_RO(track_count);
+static DEVICE_ATTR_WO(delete_track);
+static DEVICE_ATTR_WO(move_track);
+static DEVICE_ATTR_WO(playmode);
+static DEVICE_ATTR_RO(capacity);
+static DEVICE_ATTR_RO(track_time);
 
 static struct attribute *netmd_attrs[] = {
 	&dev_attr_control.attr,
@@ -416,6 +604,11 @@ static struct attribute *netmd_attrs[] = {
 	&dev_attr_current_track.attr,
 	&dev_attr_disc_title.attr,
 	&dev_attr_track_count.attr,
+	&dev_attr_delete_track.attr,
+	&dev_attr_move_track.attr,
+	&dev_attr_playmode.attr,
+	&dev_attr_capacity.attr,
+	&dev_attr_track_time.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(netmd);
