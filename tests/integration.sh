@@ -67,6 +67,7 @@ echo "   echo stop | sudo tee /sys/class/netmd/netmd0/control"
 echo "   sudo rmmod netmd_sysfs"
 echo
 echo "   # 5. Unplug test: reads must fail cleanly, no hang or oops"
+echo "   #    With two units: disconnect unit 0, netmd1 must keep working"
 echo "   # 6. Optional: DKMS installation"
 echo "   sudo dkms add $PROJ_DIR/kernel/netmd-raw"
 echo "   sudo dkms build netmd-raw/1.0.0"

@@ -48,12 +48,13 @@ struct netmd_sysfs_dev {
 	struct device *cldev;
 	char name[16];
 	int id;
+	struct list_head node;
 	bool disconnected;
 	char last_control[64];
 };
 
 static DEFINE_MUTEX(netmd_state_mutex);
-static struct netmd_sysfs_dev *netmd_first_dev;
+static LIST_HEAD(netmd_dev_list);
 
 static void netmd_sysfs_destroy(struct kref *kref);
 static int netmd_sysfs_open(struct inode *inode, struct file *file);
@@ -403,17 +404,19 @@ static void netmd_sysfs_destroy(struct kref *kref)
 static int netmd_sysfs_open(struct inode *inode, struct file *file)
 {
 	struct netmd_sysfs_dev *dev;
+	int minor = iminor(inode);
 
 	mutex_lock(&netmd_state_mutex);
-	dev = netmd_first_dev;
-	if (!dev || dev->disconnected) {
-		mutex_unlock(&netmd_state_mutex);
-		return -ENODEV;
+	list_for_each_entry(dev, &netmd_dev_list, node) {
+		if (dev->misc.minor == minor && !dev->disconnected) {
+			kref_get(&dev->kref);
+			mutex_unlock(&netmd_state_mutex);
+			file->private_data = dev;
+			return 0;
+		}
 	}
-	kref_get(&dev->kref);
 	mutex_unlock(&netmd_state_mutex);
-	file->private_data = dev;
-	return 0;
+	return -ENODEV;
 }
 
 static int netmd_sysfs_release(struct inode *inode, struct file *file)
@@ -463,19 +466,22 @@ static int netmd_sysfs_probe(struct usb_interface *intf,
 	if (ret)
 		goto err_ida;
 
+	mutex_lock(&netmd_state_mutex);
+	INIT_LIST_HEAD(&dev->node);
+	list_add_tail(&dev->node, &netmd_dev_list);
+	mutex_unlock(&netmd_state_mutex);
+
 	dev->cldev = device_create_with_groups(netmd_class, &intf->dev,
 					       MKDEV(0, 0), dev, netmd_groups,
 					       "%s", dev->name);
 	if (IS_ERR(dev->cldev)) {
 		ret = PTR_ERR(dev->cldev);
 		dev->cldev = NULL;
+		mutex_lock(&netmd_state_mutex);
+		list_del(&dev->node);
+		mutex_unlock(&netmd_state_mutex);
 		goto err_misc;
 	}
-
-	mutex_lock(&netmd_state_mutex);
-	if (!netmd_first_dev)
-		netmd_first_dev = dev;
-	mutex_unlock(&netmd_state_mutex);
 
 	usb_set_intfdata(intf, dev);
 	dev_info(&intf->dev, "NetMD recorder attached as /sys/class/netmd/%s\n",
@@ -509,8 +515,7 @@ static void netmd_sysfs_disconnect(struct usb_interface *intf)
 	mutex_unlock(&dev->lock);
 
 	mutex_lock(&netmd_state_mutex);
-	if (netmd_first_dev == dev)
-		netmd_first_dev = NULL;
+	list_del(&dev->node);
 	mutex_unlock(&netmd_state_mutex);
 
 	misc_deregister(&dev->misc);
