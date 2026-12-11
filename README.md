@@ -107,7 +107,6 @@ WAV samples are little-endian. PCM recording byte-swaps each sample internally. 
 
 - `docs/missing-functions.md` maps every reference function to this codebase and notes the gaps.
 - `docs/netmd-sysfs-multi-unit.md` explains multi-unit device handling in the sysfs module.
-- `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the original design and plan.
 
 ## License
 
