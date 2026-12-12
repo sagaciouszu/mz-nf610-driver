@@ -3,10 +3,20 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <unistd.h>
 #include <libusb-1.0/libusb.h>
 
 #include "netmd_core.h"
 #include "netmd_secure.h"
+
+/* The kernel modules claim the USB interface; libusb cannot then open
+ * the device, and a module binding mid-session kills transfers. Detect
+ * loaded modules up front and say so instead of a cryptic failure. */
+static int netmd_kernel_module_loaded(void)
+{
+	return access("/sys/module/netmd_raw", F_OK) == 0 ||
+	       access("/sys/module/netmd_sysfs", F_OK) == 0;
+}
 
 static void usage(FILE *out, const char *prog)
 {
@@ -562,6 +572,10 @@ int main(int argc, char **argv)
 			fprintf(stderr, "netmd-ctl: unsupported wav (need 44.1kHz 16-bit PCM)\n");
 			free(data);
 			ret = 1;
+		} else if (netmd_kernel_module_loaded()) {
+			fprintf(stderr, "netmd-ctl: netmd_raw/netmd_sysfs kernel module is loaded and claims the device; unload first: sudo modprobe -r netmd_sysfs netmd_raw\n");
+			free(data);
+			ret = 1;
 		} else {
 			if (argc > 3) {
 				title = argv[3];
@@ -585,7 +599,7 @@ int main(int argc, char **argv)
 						   wi.discformat);
 			free(data);
 			if (ret < 0) {
-				fprintf(stderr, "netmd-ctl: recording failed\n");
+				fprintf(stderr, "netmd-ctl: recording failed (rerun with NETMD_DEBUG=1 for a stage trace; ensure netmd_raw/netmd_sysfs are unloaded)\n");
 				ret = 1;
 			} else {
 				printf("recorded track %u\n", track);
