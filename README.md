@@ -1,6 +1,6 @@
 # Sony MZ-NF610 NetMD Linux driver suite
 
-![License](https://img.shields.io/github/license/sagaciouszu/mz-nf610-driver) ![Last commit](https://img.shields.io/github/last-commit/sagaciouszu/mz-nf610-driver) ![Code size](https://img.shields.io/github/languages/code-size/sagaciouszu/mz-nf610-driver)
+![License](https://img.shields.io/github/license/sagaciouszu/mz-nf610-driver) ![Last commit](https://img.shields.io/github/last-commit/sagaciouszu/mz-nf610-driver) ![Code size](https://img.shields.io/github/languages/code-size/sagaciouszu/mz-nf610-driver) [![AUR](https://img.shields.io/aur/version/mz-nf610-dkms)](https://aur.archlinux.org/packages/mz-nf610-dkms)
 
 Linux drivers and userspace tools for the Sony MZ-NF610 NetMD MiniDisc recorder. The graphical interface is [Discotek](https://github.com/sagaciouszu/discotek).
 
@@ -36,6 +36,16 @@ The integration script builds everything and runs the unit and audit tests. It a
 
 ## Hardware installation
 
+### Arch Linux (AUR)
+
+Install the [`mz-nf610-dkms`](https://aur.archlinux.org/packages/mz-nf610-dkms) AUR package (DKMS kernel modules, `netmd-ctl`, library, and udev rules):
+
+```bash
+yay -S mz-nf610-dkms
+```
+
+### Manual installation (any distro)
+
 Copy the udev rules first. `netmd-ctl` then runs without root.
 
 ```bash
@@ -56,6 +66,19 @@ echo stop | sudo tee /sys/class/netmd/netmd0/control
 ```
 
 Install everything system-wide with `sudo make install`. DKMS configs in `kernel/netmd-raw/dkms.conf` and `kernel/netmd-sysfs/dkms.conf` build the modules for new kernels.
+
+### Troubleshooting: `LIBUSB_ERROR_ACCESS`
+
+If `netmd-ctl` fails with `cannot open device 0 (LIBUSB_ERROR_ACCESS)` while `netmd-ctl list` still shows the device (`054c:00c9`), the USB device node almost certainly lacks write permission for your user: libusb reports `errno=13` and requires write access to `/dev/bus/usb/…` nodes. Check with `ls -l /dev/bus/usb/001/NNN` — a node showing `crw-rw-r--` (mode 0664, others read-only) means the udev rule above was never installed on this machine. Install it, reload udev, and replug the player (bus/device numbers change on replug):
+
+```bash
+sudo cp udev/99-netmd.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+# replug the MZ-NF610 USB cable, then verify the node is mode 0666:
+ls -l /dev/bus/usb/001/
+```
+
+As a one-off until you replug, `sudo chmod 666 /dev/bus/usb/001/NNN` works. Users of the AUR package are unaffected: it installs the rule for you.
 
 ## Quick start
 
